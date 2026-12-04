@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 
-from defuse.anti_burst import AntiBurst
+from defuse.anti_burst import AntiBurst, money
 from defuse.config import Action, ApiCallsAction, Settings
 from defuse.families import Family
 from defuse.pricing import Sku, Tier
@@ -411,3 +411,11 @@ def test_bad_api_calls_window_fails_the_run(store: MemoryStore) -> None:
     guard.settings = replace(guard.settings, api_calls_window_hours=0.5)
     with pytest.raises(ValueError, match="API call window must be 1 to 744 hours"):
         guard.run(NOW)
+
+
+@pytest.mark.parametrize(
+    ("amount", "text"),
+    [(0, "0.00"), (12.345, "12.35"), (0.01, "0.01"), (0.001, "0.001"), (0.00234, "0.0023")],
+)
+def test_money_keeps_small_amounts_readable(amount: float, text: str) -> None:
+    assert money(amount) == text

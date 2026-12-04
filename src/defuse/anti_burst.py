@@ -44,6 +44,11 @@ def fetch_catalog_skus(service_id: str, currency: str) -> Iterable[Sku]:
             yield sku
 
 
+def money(amount: float) -> str:
+    """2 decimals, or 2 significant digits below a cent (a 0.001 limit is not 0.00)."""
+    return f"{amount:.2f}" if amount == 0 or abs(amount) >= 0.01 else f"{amount:.2g}"
+
+
 def diff_catalogs(old: Catalog, new: Catalog) -> dict[str, list[Any]]:
     """New, removed and repriced SKUs between two snapshots."""
     old_by_id = {s.sku_id: s for skus in old.values() for s in skus}
@@ -119,8 +124,9 @@ class AntiBurst:
                     "lines": lines,
                 }
             )
+            amounts = f"{money(total)} / {money(window.limit)} {cur}"
             log.info(
-                f"Anti-burst estimate ({window.label}): {total:.2f} / {window.limit:.2f} {cur}",
+                f"Anti-burst estimate ({window.label}): {amounts}",
                 window=window.name,
                 estimated_cost=round(total, 4),
                 limit=window.limit,
@@ -257,8 +263,8 @@ class AntiBurst:
     def _exceeded(self, window: Window, total: float, now: datetime) -> None:
         cur = self.settings.currency
         reason = (
-            f"anti-burst estimate ({window.label}) {total:.2f} {cur} "
-            f">= limit {window.limit:.2f} {cur}"
+            f"anti-burst estimate ({window.label}) {money(total)} {cur} "
+            f">= limit {money(window.limit)} {cur}"
         )
         # With NONE the guard would alert every 5 minutes: once per period is enough.
         if self.settings.action is Action.NONE and not self._first(

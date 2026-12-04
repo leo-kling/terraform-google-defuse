@@ -15,6 +15,7 @@ terraform.tfvars
 crash.log
 
 # Local only
+.logs/
 .env
 .vscode/
 .idea/

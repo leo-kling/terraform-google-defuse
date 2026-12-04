@@ -5,20 +5,41 @@ Thanks for helping! Come and discuss your idea on [Discord](https://discord.gg/S
 ## Setup
 
 ```bash
-mise install      # Python, uv, OpenTofu, gcloud
-uv sync           # dependencies
-mise run check    # format, lint, types, tests, tofu fmt (same as CI)
+mise install      # installs every tool below, at the versions the project uses
+uv sync           # Python dependencies
+mise run check    # everything CI checks, in parallel
 ```
 
-Tests never call Google Cloud: clients are replaced with fakes, and catalog rules are checked against a real extract of the public catalog (`tests/fixtures/catalog_sample.json`).
+## Tools
+
+| Tool | What it does here |
+|---|---|
+| [mise](https://mise.jdx.dev) | Installs the tools and runs the project tasks (`mise run <task>`) |
+| [uv](https://docs.astral.sh/uv/) | Python dependencies and virtual environment |
+| [ruff](https://docs.astral.sh/ruff/) | Formatting and linting |
+| [mypy](https://mypy-lang.org) | Type checking (strict) |
+| [pytest](https://pytest.org) | Tests. They never call Google Cloud: clients are faked, and catalog rules run on a real catalog extract (`tests/fixtures/catalog_sample.json`) |
+| [OpenTofu](https://opentofu.org) | Deploys Defuse (`tofu/` is the module, `deploy/` calls it) |
+| [gcloud](https://cloud.google.com/sdk) | Google Cloud login |
+
+## Tasks
+
+| Task | |
+|---|---|
+| `mise run check` | Format, lint, types, tests and OpenTofu validation, in parallel. `--fix` formats the code |
+| `mise run login` | Log in to Google Cloud (gcloud and OpenTofu) |
+| `mise run deploy` / `destroy` | Deploy or remove Defuse, using `deploy/terraform.tfvars` |
+| `mise run stress` | Generate real, small, paid usage on a test project (see below) |
+| `mise run lock` | Upgrade the Python dependencies |
 
 ## Layout
 
 ```
-src/main.py              entry points of the two Cloud Run functions
-src/defuse/             kill switch, anti-burst, pricing, Firestore state
-tofu/                    the OpenTofu module (everything that gets deployed)
-deploy/                  minimal config calling the module (`mise run deploy`)
+src/main.py      entry points of the two Cloud Run functions
+src/defuse/      kill switch, anti-burst, pricing, Firestore state
+tofu/            the OpenTofu module (everything that gets deployed)
+deploy/          minimal config calling the module
+tools/           check and stress scripts (not deployed)
 tests/
 ```
 
@@ -27,20 +48,20 @@ tests/
 Add a `Family` to [`src/defuse/families.py`](src/defuse/families.py):
 
 1. **`service_id`**: the service in the [SKU catalog](https://cloud.google.com/skus).
-2. **`matches`**: which SKU descriptions belong to the family. Keep it strict: discounted modes (batch, committed use...) must not match.
-3. **`metric`** (+ `metric_filter`, `group_by`): the [Cloud Monitoring metric](https://cloud.google.com/monitoring/api/metrics_gcp) counting the same unit as the SKU's base unit.
-4. **`candidates`** (optional): narrows the SKUs for one usage series using its labels (location, model...). By default every matching SKU is a candidate, and the most expensive one prices the usage.
+2. **`matches`**: which SKU descriptions belong to it. Keep it strict: discounted modes (batch, committed use...) must not match.
+3. **`metric`** (+ `metric_filter`, `group_by`): the [Cloud Monitoring metric](https://cloud.google.com/monitoring/api/metrics_gcp) counting the same unit as the SKU.
+4. **`candidates`** (optional): narrows the SKUs for one usage series from its labels (location, model...). By default the most expensive matching SKU prices the usage.
 
-Then add a test in `tests/test_pricing_families.py`. Extend the catalog fixture with the real SKUs you rely on.
-
-## Dependencies
-
-`mise run lock` upgrades `uv.lock` and regenerates `src/requirements.txt`, which is what Cloud Build installs.
+Then add a test in `tests/test_pricing_families.py`, with the real SKUs you rely on added to the catalog fixture.
 
 ## Testing on a real project
 
-Deploying and generating usage costs money on your own project. Use a sandbox project with a small budget and `action = "NONE"` while you experiment.
+Use a sandbox project with a small budget and `action = "NONE"`, then:
+
+1. `mise run deploy`
+2. `mise run stress` generates a little real usage (Firestore, BigQuery, Gemini) in parallel. It shows the estimated cost and asks you to confirm first.
+3. A few minutes later, Defuse's estimate shows that usage in the `defuse-anti-burst` logs. Set a tiny `anti_burst_rolling_limit` to see it fire.
 
 ## Pull requests
 
-Branch from `main`, keep PRs focused, and make sure `mise run check` passes.
+Branch from `main`, keep PRs focused, update `CHANGELOG.md`, and make sure `mise run check` passes.

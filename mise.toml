@@ -9,15 +9,12 @@ description = "Log in to Google Cloud (gcloud and the credentials OpenTofu uses)
 run = "gcloud auth login --update-adc"
 
 [tasks.check]
-description = "Lint, type-check and test everything (same as CI)"
-run = [
-  "uv run ruff format --check src tests",
-  "uv run ruff check src tests",
-  "uv run mypy",
-  "uv run pytest",
-  "uv export --frozen --no-dev --no-emit-project --no-header -q | diff -q - src/requirements.txt",
-  "tofu fmt -check -recursive tofu deploy",
-]
+description = "Format check, lint, types, tests and OpenTofu validation, all in parallel (--fix to format)"
+run = "uv run python tools/check.py"
+
+[tasks.stress]
+description = "Generate a little REAL paid usage (Firestore, BigQuery, Gemini) on a test project. Costs money"
+run = "uv run python tools/stress.py"
 
 [tasks.lock]
 description = "Upgrade Python dependencies and regenerate src/requirements.txt"

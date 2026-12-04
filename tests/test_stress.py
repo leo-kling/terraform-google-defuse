@@ -101,7 +101,7 @@ def test_build_plan_filters_scales_and_estimates() -> None:
         ("gemini", 10, 10),
     ]
     assert steps[0].max_cost == pytest.approx(250 * (0.18 + 0.06 + 0.02) / 100_000)
-    assert steps[1].max_cost == pytest.approx(10 * (100 * 0.5 + 256 * 4.0) / 1_000_000)
+    assert steps[1].max_cost == pytest.approx(10 * (100 * 1.0 + 256 * 10.0) / 1_000_000)
     assert "db/defuse-stress" in steps[0].detail
     assert "gemini-x" in steps[1].detail
 

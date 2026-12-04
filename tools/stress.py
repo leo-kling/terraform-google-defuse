@@ -61,8 +61,10 @@ PRICES_USD: dict[str, float] = {
     "firestore_read": 0.06 / 100_000,  # per document read
     "firestore_delete": 0.02 / 100_000,  # per document deleted
     "bigquery_tib": 6.25,  # on-demand analysis, per TiB billed (10 MB minimum per query)
-    "gemini_input_token": 0.50 / 1_000_000,  # flash-class upper bound
-    "gemini_output_token": 4.00 / 1_000_000,  # output, thinking tokens included
+    # Flash-class upper bounds. Checked on a real project (2026-12): Defuse priced
+    # gemini-3.8-flash output at about 7.5 EUR/M with its regional SKU.
+    "gemini_input_token": 1.00 / 1_000_000,
+    "gemini_output_token": 10.00 / 1_000_000,  # output, thinking tokens included
 }
 TIB = 1024**4
 BQ_MIN_BYTES = 10 * 1024**2  # every query bills at least 10 MB; the table is smaller

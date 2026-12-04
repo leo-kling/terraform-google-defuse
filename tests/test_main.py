@@ -1,0 +1,62 @@
+import base64
+import json
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+import main
+from tests.conftest import Logs
+
+ENV = {
+    "NOBBOMB_PROJECT_ID": "p",
+    "NOBBOMB_MONTHLY_BUDGET": "10",
+    "NOBBOMB_CURRENCY": "USD",
+    "NOBBOMB_ACTION": "DISABLE_BILLING",
+}
+
+
+@pytest.fixture
+def triggered(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    for key, value in ENV.items():
+        monkeypatch.setenv(key, value)
+    reasons: list[str] = []
+
+    class Recorder:
+        def __init__(self, *_args: Any) -> None:
+            pass
+
+        def trigger(self, reason: str) -> str:
+            reasons.append(reason)
+            return "done"
+
+    monkeypatch.setattr(main, "KillSwitch", Recorder)
+    return reasons
+
+
+def event(payload: Any) -> Any:
+    data = base64.b64encode(json.dumps(payload).encode()).decode()
+    return SimpleNamespace(data={"message": {"data": data, "attributes": {"schemaVersion": "1.0"}}})
+
+
+def test_kill_switch_fires_when_exceeded(triggered: list[str]) -> None:
+    main.kill_switch(event({"costAmount": 10.5, "budgetAmount": 10, "currencyCode": "USD"}))
+    assert triggered == ["cost 10.5 USD >= budget 10.0 USD"]
+
+
+def test_kill_switch_fires_only_once_per_notification(triggered: list[str]) -> None:
+    """v1 triggered the action twice per notification (core.py, then routes.py)."""
+    main.kill_switch(event({"costAmount": 99, "budgetAmount": 10}))
+    assert len(triggered) == 1
+
+
+def test_kill_switch_ignores_under_budget(triggered: list[str]) -> None:
+    main.kill_switch(event({"costAmount": 9.99, "budgetAmount": 10}))
+    assert triggered == []
+
+
+@pytest.mark.parametrize("data", [{}, {"message": {}}, None, {"message": {"data": "%%%"}}])
+def test_kill_switch_acks_malformed_messages(triggered: list[str], logs: Logs, data: Any) -> None:
+    main.kill_switch(SimpleNamespace(data=data))  # type: ignore[arg-type]
+    assert triggered == []
+    assert logs.errors

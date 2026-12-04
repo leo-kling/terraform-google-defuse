@@ -1,0 +1,51 @@
+[project]
+name = "nobbomb"
+version = "2.0.0"
+description = "GCP billing kill switch and anti-burst guard."
+license = "MIT"
+requires-python = ">=3.14"
+# Runtime dependencies of the Cloud Run functions. After changing them, run
+# `mise run lock` to regenerate src/requirements.txt (what Cloud Build installs).
+dependencies = [
+    "functions-framework>=3.10.2",
+    "google-cloud-billing>=1.21.0",
+    "google-cloud-firestore>=2.34.2",
+    "google-cloud-monitoring>=2.32.0",
+    "google-cloud-resource-manager>=1.19.0",
+]
+
+[dependency-groups]
+dev = ["mypy>=2.4.1", "pytest>=9.2.0", "ruff>=0.17.6"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+target-version = "py314"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "N", "UP", "B", "SIM", "RUF", "PL", "PT", "RET", "C4"]
+ignore = ["PLR0913", "PLR2004"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E501"]
+
+[tool.mypy]
+strict = true
+mypy_path = "src"
+files = ["src", "tests"]
+
+[[tool.mypy.overrides]]
+module = ["tests.*"]
+disallow_untyped_calls = false
+
+[[tool.mypy.overrides]]
+module = ["functions_framework.*", "cloudevents.*", "google.*"]
+ignore_missing_imports = true

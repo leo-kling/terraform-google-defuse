@@ -1,0 +1,72 @@
+"""Runtime settings, read once from the environment set by the OpenTofu module."""
+
+import os
+from dataclasses import dataclass
+from enum import StrEnum
+
+
+class Action(StrEnum):
+    """What the kill switch does when the budget is reached."""
+
+    DISABLE_BILLING = "DISABLE_BILLING"  # unlink the billing account (resources stop, data kept)
+    SHUTDOWN = "SHUTDOWN"  # shut the project down (recoverable for 30 days)
+    NONE = "NONE"  # alert only
+
+
+@dataclass(frozen=True, slots=True)
+class Settings:
+    project_id: str
+    action: Action
+    monthly_budget: float
+    currency: str
+    anti_burst_threshold_percent: float = 100.0
+    firestore_database: str = "nobbomb"
+    catalog_refresh_hours: float = 6.0
+
+    @property
+    def anti_burst_limit(self) -> float:
+        """Estimated month-to-date cost at which the anti-burst guard fires."""
+        return self.monthly_budget * self.anti_burst_threshold_percent / 100
+
+    @classmethod
+    def from_env(cls, env: dict[str, str] | None = None) -> Settings:
+        env = dict(os.environ) if env is None else env
+
+        def required(name: str) -> str:
+            value = env.get(name, "").strip()
+            if not value:
+                raise ValueError(f"missing environment variable {name}")
+            return value
+
+        def number(name: str, default: float | None = None) -> float:
+            raw = env.get(name, "").strip()
+            if not raw:
+                if default is None:
+                    raise ValueError(f"missing environment variable {name}")
+                return default
+            try:
+                value = float(raw)
+            except ValueError as err:
+                raise ValueError(f"{name} must be a number, got {raw!r}") from err
+            if value <= 0:
+                raise ValueError(f"{name} must be > 0, got {value}")
+            return value
+
+        action_raw = env.get("NOBBOMB_ACTION", Action.DISABLE_BILLING).strip().upper()
+        try:
+            action = Action(action_raw)
+        except ValueError as err:
+            allowed = ", ".join(a.value for a in Action)
+            raise ValueError(
+                f"NOBBOMB_ACTION must be one of {allowed}, got {action_raw!r}"
+            ) from err
+
+        return cls(
+            project_id=required("NOBBOMB_PROJECT_ID"),
+            action=action,
+            monthly_budget=number("NOBBOMB_MONTHLY_BUDGET"),
+            currency=required("NOBBOMB_CURRENCY").upper(),
+            anti_burst_threshold_percent=number("NOBBOMB_ANTI_BURST_THRESHOLD", 100.0),
+            firestore_database=env.get("NOBBOMB_FIRESTORE_DATABASE", "").strip() or "nobbomb",
+            catalog_refresh_hours=number("NOBBOMB_CATALOG_REFRESH_HOURS", 6.0),
+        )

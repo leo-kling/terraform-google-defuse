@@ -1,0 +1,196 @@
+from collections.abc import Iterable
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+
+from nobbomb.anti_burst import AntiBurst
+from nobbomb.config import Action, Settings
+from nobbomb.families import Family
+from nobbomb.pricing import Sku, Tier
+from nobbomb.state import CatalogSnapshot, State
+from nobbomb.usage import Series
+from tests.conftest import Logs, MemoryStore
+
+NOW = datetime(2026, 12, 15, 12, tzinfo=UTC)
+
+FAMILY = Family(name="reads", service_id="SVC", matches=lambda d: d.startswith("Reads"), metric="m")
+OTHER = Family(name="other", service_id="SVC", matches=lambda d: d.startswith("Other"), metric="m2")
+
+
+def sku(sku_id: str, description: str, unit_price: float) -> Sku:
+    return Sku(sku_id, description, ("global",), "count", 1, (Tier(0, unit_price),))
+
+
+class FakeUsage:
+    def __init__(self, usage: dict[str, list[Series]], broken: set[str] = frozenset()) -> None:  # type: ignore[assignment]
+        self.usage = usage
+        self.broken = broken
+
+    def month_to_date(self, family: Family, now: datetime) -> list[Series]:
+        if family.name in self.broken:
+            raise RuntimeError("monitoring down")
+        return self.usage.get(family.name, [])
+
+
+class FakeKillSwitch:
+    def __init__(self) -> None:
+        self.reasons: list[str] = []
+
+    def trigger(self, reason: str) -> str:
+        self.reasons.append(reason)
+        return "done"
+
+
+class FakeCatalog:
+    def __init__(self, skus: list[Sku]) -> None:
+        self.skus = skus
+        self.calls = 0
+        self.fail = False
+
+    def __call__(self, service_id: str, currency: str) -> Iterable[Sku]:
+        self.calls += 1
+        if self.fail:
+            raise RuntimeError("catalog API down")
+        return list(self.skus)
+
+
+def make(
+    store: MemoryStore,
+    usage: dict[str, list[Series]],
+    *,
+    skus: list[Sku] | None = None,
+    action: Action = Action.DISABLE_BILLING,
+    families: tuple[Family, ...] = (FAMILY,),
+    broken: set[str] | None = None,
+) -> tuple[AntiBurst, FakeKillSwitch, FakeCatalog]:
+    settings = Settings(project_id="p", action=action, monthly_budget=10, currency="USD")
+    kill_switch = FakeKillSwitch()
+    catalog = FakeCatalog(
+        skus if skus is not None else [sku("A", "Reads Iowa", 1e-6), sku("B", "Reads Paris", 2e-6)]
+    )
+    guard = AntiBurst(
+        settings=settings,
+        state=State(store),
+        usage=FakeUsage(usage, broken or set()),  # type: ignore[arg-type]
+        kill_switch=kill_switch,  # type: ignore[arg-type]
+        fetch_skus=catalog,
+        families=families,
+    )
+    return guard, kill_switch, catalog
+
+
+def test_under_limit(store: MemoryStore, logs: Logs) -> None:
+    guard, kill_switch, _ = make(store, {"reads": [Series({}, 1_000_000)]})
+    report = guard.run(NOW)
+    # Upper bound: priced with the most expensive matching SKU (Paris).
+    assert report["estimated_cost"] == 2.0
+    assert report["lines"][0]["sku"] == "B"
+    assert not report["exceeded"]
+    assert kill_switch.reasons == []
+    assert logs.alerts == []
+
+
+def test_over_limit_triggers(store: MemoryStore) -> None:
+    guard, kill_switch, _ = make(store, {"reads": [Series({}, 5_000_000)]})
+    assert guard.run(NOW)["exceeded"]
+    assert len(kill_switch.reasons) == 1
+    assert "10.00 USD >= limit 10.00 USD" in kill_switch.reasons[0]
+
+
+def test_action_none_alerts_once_a_month(store: MemoryStore) -> None:
+    guard, kill_switch, _ = make(store, {"reads": [Series({}, 5_000_000)]}, action=Action.NONE)
+    guard.run(NOW)
+    guard.run(NOW + timedelta(minutes=5))
+    assert len(kill_switch.reasons) == 1
+    guard.run(datetime(2027, 1, 2, tzinfo=UTC))
+    assert len(kill_switch.reasons) == 2
+
+
+def test_unpriced_usage_alerts_once_a_month(store: MemoryStore, logs: Logs) -> None:
+    guard, _, _ = make(
+        store,
+        {"reads": [Series({"model": "x"}, 10)]},
+        skus=[sku("C", "Other", 1.0)],
+        families=(FAMILY, OTHER),
+    )
+    guard.run(NOW)
+    guard.run(NOW + timedelta(minutes=5))
+    unpriced = [a for a in logs.alerts if "cannot price" in a["message"]]
+    assert len(unpriced) == 1
+    assert unpriced[0]["labels"] == {"model": "x"}
+    # And the empty family is reported as a broken rule.
+    assert any("No SKU matches family reads" in e["message"] for e in logs.errors)
+
+
+def test_catalog_is_cached_between_refreshes(store: MemoryStore) -> None:
+    guard, _, catalog = make(store, {})
+    guard.run(NOW)
+    guard.run(NOW + timedelta(hours=1))
+    assert catalog.calls == 1
+    guard.run(NOW + timedelta(hours=7))
+    assert catalog.calls == 2
+
+
+def test_catalog_refresh_reports_changes(store: MemoryStore, logs: Logs) -> None:
+    guard, _, catalog = make(store, {})
+    guard.run(NOW)
+    catalog.skus = [sku("A", "Reads Iowa", 1.5e-6), sku("D", "Reads Tokyo", 1e-6)]
+    guard.run(NOW + timedelta(hours=7))
+
+    [change] = store.collections["sku_changes"]
+    assert change["new"] == ["D"]
+    assert change["removed"] == ["B"]
+    assert [r["sku"] for r in change["repriced"]] == ["A"]
+    assert any("prices changed" in a["message"] for a in logs.alerts)
+
+
+def test_catalog_failure_falls_back_to_cache(store: MemoryStore, logs: Logs) -> None:
+    guard, kill_switch, catalog = make(store, {"reads": [Series({}, 5_000_000)]})
+    guard.run(NOW)
+    catalog.fail = True
+    assert guard.run(NOW + timedelta(hours=7))["exceeded"]
+    assert len(kill_switch.reasons) == 2
+    assert any("Catalog refresh failed" in e["message"] for e in logs.errors)
+
+
+def test_catalog_failure_without_cache_raises(store: MemoryStore) -> None:
+    guard, _, catalog = make(store, {})
+    catalog.fail = True
+    with pytest.raises(RuntimeError):
+        guard.run(NOW)
+
+
+def test_currency_change_forces_refresh(store: MemoryStore) -> None:
+    State(store).save_catalog(CatalogSnapshot(NOW, "EUR", {"reads": [sku("A", "Reads", 1.0)]}))
+    guard, _, catalog = make(store, {})
+    guard.run(NOW)
+    assert catalog.calls == 1
+
+
+def test_broken_family_does_not_blind_the_others(store: MemoryStore, logs: Logs) -> None:
+    guard, kill_switch, _ = make(
+        store,
+        {"other": [Series({}, 20)]},
+        skus=[sku("A", "Reads", 1.0), sku("C", "Other", 1.0)],
+        families=(FAMILY, OTHER),
+        broken={"reads"},
+    )
+    assert guard.run(NOW)["estimated_cost"] == 20
+    assert kill_switch.reasons
+    assert any("Cannot read usage for reads" in e["message"] for e in logs.errors)
+
+
+def test_firestore_outage_does_not_disable_the_guard(logs: Logs) -> None:
+    class DownStore(MemoryStore):
+        def get(self, key: str) -> dict[str, Any] | None:
+            raise RuntimeError("firestore down")
+
+        def set(self, key: str, data: dict[str, Any]) -> None:
+            raise RuntimeError("firestore down")
+
+    guard, kill_switch, _ = make(
+        DownStore(), {"reads": [Series({}, 5_000_000)]}, action=Action.NONE
+    )
+    assert guard.run(NOW)["exceeded"]
+    assert kill_switch.reasons  # fail open: alert rather than stay silent

@@ -1,0 +1,70 @@
+"""Month-to-date usage from Cloud Monitoring (about 5 minutes behind real time)."""
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any, Protocol
+from zoneinfo import ZoneInfo
+
+from nobbomb.families import Family
+
+# Cloud Billing months follow US Pacific time, not UTC.
+BILLING_TZ = ZoneInfo("America/Los_Angeles")
+
+
+@dataclass(frozen=True, slots=True)
+class Series:
+    labels: dict[str, str]
+    total: float  # base units: ops, bytes, tokens...
+
+
+class MetricClient(Protocol):
+    def list_time_series(self, *, request: dict[str, Any]) -> Iterable[Any]: ...
+
+
+def billing_month_start(now: datetime) -> datetime:
+    local = now.astimezone(BILLING_TZ)
+    return local.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+
+
+def _value(point: Any) -> float:
+    value = point.value
+    # TypedValue is a oneof: only one of these is set.
+    return float(value.int64_value or value.double_value or 0)
+
+
+class UsageReader:
+    def __init__(self, project_id: str, client: MetricClient | None = None) -> None:
+        self.project_id = project_id
+        self._client = client
+
+    def month_to_date(self, family: Family, now: datetime) -> list[Series]:
+        from google.cloud import monitoring_v3  # noqa: PLC0415 - keep cold starts light
+
+        client = self._client or monitoring_v3.MetricServiceClient()
+        start = billing_month_start(now)
+        metric_filter = f'metric.type = "{family.metric}"'
+        if family.metric_filter:
+            metric_filter += f" AND {family.metric_filter}"
+
+        pages = client.list_time_series(
+            request={
+                "name": f"projects/{self.project_id}",
+                "filter": metric_filter,
+                "interval": {"start_time": start, "end_time": now},
+                "aggregation": {
+                    # Daily sums, summed again below: alignment periods are capped
+                    # well below a month.
+                    "alignment_period": timedelta(days=1),
+                    "per_series_aligner": monitoring_v3.Aggregation.Aligner.ALIGN_SUM,
+                    "cross_series_reducer": monitoring_v3.Aggregation.Reducer.REDUCE_SUM,
+                    "group_by_fields": list(family.group_by),
+                },
+                "view": monitoring_v3.ListTimeSeriesRequest.TimeSeriesView.FULL,
+            }
+        )
+        series = []
+        for ts in pages:
+            labels = {**dict(ts.resource.labels), **dict(ts.metric.labels)}
+            series.append(Series(labels=labels, total=sum(_value(p) for p in ts.points)))
+        return series

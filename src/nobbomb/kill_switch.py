@@ -1,0 +1,92 @@
+"""The kill switch itself: cut billing, shut the project down, or only alert.
+
+Every action is idempotent, because budget notifications keep arriving after
+the budget is exceeded and Pub/Sub redelivers failed messages. Errors are
+raised, not swallowed, so the caller fails and Pub/Sub retries.
+"""
+
+from typing import TYPE_CHECKING
+
+from google.api_core import exceptions
+
+from nobbomb import log
+from nobbomb.config import Action
+
+if TYPE_CHECKING:
+    from google.cloud.billing_v1 import CloudBillingClient
+    from google.cloud.resourcemanager_v3 import ProjectsClient
+
+
+class KillSwitch:
+    def __init__(
+        self,
+        project_id: str,
+        action: Action,
+        billing: CloudBillingClient | None = None,
+        projects: ProjectsClient | None = None,
+    ) -> None:
+        self.project_id = project_id
+        self.action = action
+        self._billing = billing
+        self._projects = projects
+
+    def trigger(self, reason: str) -> str:
+        """Run the configured action. Returns what was done, for logs and tests."""
+        log.warning(f"Kill switch triggered ({self.action}): {reason}", reason=reason)
+        match self.action:
+            case Action.DISABLE_BILLING:
+                return self._disable_billing(reason)
+            case Action.SHUTDOWN:
+                return self._shutdown(reason)
+            case Action.NONE:
+                log.alert(
+                    f"Budget limit reached on {self.project_id}, no action configured: {reason}"
+                )
+                return "none"
+
+    def _disable_billing(self, reason: str) -> str:
+        billing = self._billing or _billing_client()
+        name = f"projects/{self.project_id}"
+        try:
+            info = billing.get_project_billing_info(name=name)
+            if not info.billing_enabled:
+                log.info("Billing already disabled, nothing to do.")
+                return "already_disabled"
+        except exceptions.PermissionDenied:
+            # Reading is only an optimisation: go on and try to unlink anyway.
+            log.warning("Cannot read billing info, unlinking anyway.")
+        from google.cloud.billing_v1 import ProjectBillingInfo  # noqa: PLC0415
+
+        # An empty billing account name unlinks the project from its billing account.
+        billing.update_project_billing_info(
+            name=name, project_billing_info=ProjectBillingInfo(billing_account_name="")
+        )
+        log.alert(f"Billing disabled on {self.project_id}: {reason}", critical=True)
+        return "billing_disabled"
+
+    def _shutdown(self, reason: str) -> str:
+        projects = self._projects or _projects_client()
+        try:
+            # Do not wait for the long-running operation: this function is
+            # about to be shut down with the rest of the project.
+            projects.delete_project(name=f"projects/{self.project_id}")
+        except exceptions.FailedPrecondition:
+            log.info("Project already pending deletion, nothing to do.")
+            return "already_shut_down"
+        log.alert(
+            f"Project {self.project_id} shut down (recoverable for 30 days): {reason}",
+            critical=True,
+        )
+        return "shut_down"
+
+
+def _billing_client() -> CloudBillingClient:
+    from google.cloud import billing_v1  # noqa: PLC0415 - keep cold starts light
+
+    return billing_v1.CloudBillingClient()
+
+
+def _projects_client() -> ProjectsClient:
+    from google.cloud import resourcemanager_v3  # noqa: PLC0415
+
+    return resourcemanager_v3.ProjectsClient()

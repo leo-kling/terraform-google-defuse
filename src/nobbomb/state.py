@@ -1,0 +1,86 @@
+"""Persistent state in NoBBomb's own Firestore database.
+
+- `state/catalog`: last resolved SKUs per family (one compressed blob, so a run
+  costs a single read).
+- `state/alerts`: when each alert key last fired, to avoid repeating e-mails.
+- `sku_changes/*`: append-only history of price changes and new/removed SKUs.
+"""
+
+import json
+import zlib
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, Protocol
+
+from nobbomb.pricing import Sku
+
+Catalog = dict[str, list[Sku]]  # family name -> SKUs
+
+
+@dataclass(frozen=True, slots=True)
+class CatalogSnapshot:
+    refreshed_at: datetime
+    currency: str
+    families: Catalog
+
+
+class Store(Protocol):
+    def get(self, key: str) -> dict[str, Any] | None: ...
+    def set(self, key: str, data: dict[str, Any]) -> None: ...
+    def append(self, collection: str, data: dict[str, Any]) -> None: ...
+
+
+class FirestoreStore:
+    def __init__(self, project_id: str, database: str) -> None:
+        from google.cloud import firestore  # noqa: PLC0415 - keep cold starts light
+
+        self._db = firestore.Client(project=project_id, database=database)
+
+    def get(self, key: str) -> dict[str, Any] | None:
+        snapshot = self._db.collection("state").document(key).get()
+        return snapshot.to_dict() if snapshot.exists else None
+
+    def set(self, key: str, data: dict[str, Any]) -> None:
+        self._db.collection("state").document(key).set(data)
+
+    def append(self, collection: str, data: dict[str, Any]) -> None:
+        self._db.collection(collection).add(data)
+
+
+class State:
+    def __init__(self, store: Store) -> None:
+        self._store = store
+
+    def load_catalog(self) -> CatalogSnapshot | None:
+        doc = self._store.get("catalog")
+        if not doc:
+            return None
+        raw = json.loads(zlib.decompress(doc["skus"]))
+        return CatalogSnapshot(
+            refreshed_at=doc["refreshed_at"],
+            currency=doc["currency"],
+            families={name: [Sku.from_dict(s) for s in skus] for name, skus in raw.items()},
+        )
+
+    def save_catalog(self, snapshot: CatalogSnapshot) -> None:
+        raw = {name: [s.to_dict() for s in skus] for name, skus in snapshot.families.items()}
+        self._store.set(
+            "catalog",
+            {
+                "refreshed_at": snapshot.refreshed_at,
+                "currency": snapshot.currency,
+                "skus": zlib.compress(json.dumps(raw, separators=(",", ":")).encode()),
+            },
+        )
+
+    def record_changes(self, at: datetime, changes: dict[str, Any]) -> None:
+        self._store.append("sku_changes", {"at": at, **changes})
+
+    def should_alert(self, key: str, now: datetime, period_key: str) -> bool:
+        """True once per (key, period): e.g. period_key='2026-12' -> once a month."""
+        sent = (self._store.get("alerts") or {}).get("sent", {})
+        if sent.get(key) == period_key:
+            return False
+        sent[key] = period_key
+        self._store.set("alerts", {"sent": sent, "updated_at": now})
+        return True

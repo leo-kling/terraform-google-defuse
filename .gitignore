@@ -12,6 +12,7 @@ __pycache__/
 *.tfstate.*
 *.tfplan
 terraform.tfvars
+terraform.tfvars.bak
 crash.log
 
 # Local only

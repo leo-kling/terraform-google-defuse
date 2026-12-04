@@ -15,7 +15,7 @@ cents; the estimated maximum is shown before anything runs and capped by --max-c
 
 One row per generator on a live board (one line per generator without a terminal).
 Ctrl-C stops cleanly: pending work is dropped, the docs already created are deleted.
-Needs Application Default Credentials (`mise run login`).
+Needs Application Default Credentials (`mise run login`). Shared Google Cloud helpers: gcp.py.
 
 Usage: uv run python tools/stress.py [--project ID] [--only firestore,gemini] [--scale X]
   --dry-run       show the plan and exit, without any network call
@@ -25,12 +25,8 @@ Usage: uv run python tools/stress.py [--project ID] [--only firestore,gemini] [-
 """
 
 import argparse
-import json
 import math
 import os
-import re
-import shutil
-import subprocess
 import sys
 import threading
 import time
@@ -39,10 +35,9 @@ from collections.abc import Callable, Iterable
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from functools import partial
-from pathlib import Path
 from typing import Any, Protocol
 
-from rich.console import Console, Group, RenderableType
+from rich.console import Group, RenderableType
 from rich.live import Live
 from rich.panel import Panel
 from rich.progress_bar import ProgressBar
@@ -50,8 +45,19 @@ from rich.spinner import Spinner
 from rich.table import Table
 from rich.text import Text
 
-TFVARS = Path(__file__).resolve().parents[1] / "deploy" / "terraform.tfvars"
-SCOPES = ["https://www.googleapis.com/auth/cloud-platform"]
+from gcp import (
+    TFVARS,
+    ApiError,
+    Session,
+    account_of,
+    authenticate,
+    call,
+    choose_project,
+    console,
+    make_session,
+    parse_tfvars,
+    valid_project_id,
+)
 
 # Rough USD list prices, deliberately on the HIGH side: they size the plan and the
 # live board, nothing else. The real bill is in the billing account's currency, with
@@ -81,22 +87,9 @@ APIS = {
     "bigquery": "bigquery.googleapis.com",
     "gemini": "aiplatform.googleapis.com",
 }
-PROJECT_ID = re.compile(r"^[a-z][a-z0-9-]{4,28}[a-z0-9]$")
-
-console = Console(highlight=False)
 
 
 # --- Pure helpers -------------------------------------------------------------
-
-
-def valid_project_id(value: str) -> bool:
-    """6-30 chars: lowercase letters, digits, hyphens; starts with a letter."""
-    return bool(PROJECT_ID.match(value))
-
-
-def parse_tfvars(text: str) -> dict[str, str]:
-    """Top-level `key = "string"` assignments of a tfvars file (comments ignored)."""
-    return dict(re.findall(r'^[ \t]*(\w+)[ \t]*=[ \t]*"([^"]*)"', text, re.MULTILINE))
 
 
 def gemini_cost(input_tokens: int, output_tokens: int) -> float:
@@ -225,56 +218,7 @@ class Job:
         return self.note
 
 
-# --- HTTP ---------------------------------------------------------------------
-
-
-class Response(Protocol):
-    @property
-    def status_code(self) -> int: ...
-    @property
-    def text(self) -> str: ...
-    def json(self) -> Any: ...
-
-
-class Session(Protocol):
-    def request(self, method: str, url: str, **kwargs: Any) -> Response: ...
-
-
-class ApiError(Exception):
-    def __init__(self, status: int, message: str, reasons: set[str]) -> None:
-        super().__init__(message)
-        self.status, self.message, self.reasons = status, message, reasons
-
-    @classmethod
-    def parse(cls, status: int, text: str) -> ApiError:
-        """From a Google error body: {"error": {"message", "status", "details"}}."""
-        try:
-            body = json.loads(text)
-        except ValueError:
-            body = {}
-        if isinstance(body, list):  # Firestore wraps some errors in a list
-            body = body[0] if body else {}
-        error = body.get("error") if isinstance(body, dict) else None
-        error = error if isinstance(error, dict) else {}
-        message = " ".join(str(error.get("message") or text or f"HTTP {status}").split())
-        details = [d for d in error.get("details", []) if isinstance(d, dict)]
-        reasons = {str(error.get("status", ""))} | {str(d.get("reason", "")) for d in details}
-        return cls(status, message[:300], reasons - {""})
-
-
-def call(
-    session: Session,
-    method: str,
-    url: str,
-    body: dict[str, Any] | None = None,
-    params: dict[str, str] | None = None,
-) -> dict[str, Any]:
-    """One API call; raises ApiError on an HTTP error."""
-    response = session.request(method, url, json=body, params=params, timeout=90)
-    if response.status_code >= 400:
-        raise ApiError.parse(response.status_code, response.text)
-    data = response.json() if response.text.strip() else {}
-    return data if isinstance(data, dict) else {}
+# --- Running API calls --------------------------------------------------------
 
 
 def explain(exc: Exception, name: str, project: str, model: str = "", database: str = "") -> str:
@@ -474,94 +418,6 @@ def run_job(job: Job, generator: Generator, stop: threading.Event) -> None:
         job.finish(stop.is_set())
 
 
-# --- Google Cloud plumbing --------------------------------------------------------
-
-
-def authenticate() -> Any:
-    """Refreshed Application Default Credentials, or None."""
-    import google.auth  # noqa: PLC0415 - kept out of the dry-run path
-    from google.auth.exceptions import DefaultCredentialsError, RefreshError  # noqa: PLC0415
-    from google.auth.transport.requests import Request  # noqa: PLC0415
-
-    try:
-        credentials, _ = google.auth.default(scopes=SCOPES)
-        credentials.refresh(Request())  # type: ignore[no-untyped-call]
-    except (DefaultCredentialsError, RefreshError) as exc:
-        console.print(f"[red]No valid Application Default Credentials:[/] {exc}")
-        return None
-    return credentials
-
-
-def account_of(credentials: Any) -> str:
-    """The authenticated account, best effort ('' if unknown)."""
-    found = getattr(credentials, "account", "") or getattr(credentials, "service_account_email", "")
-    if found or not (gcloud := shutil.which("gcloud")):
-        return str(found)
-    try:
-        result = subprocess.run(
-            [gcloud, "config", "get-value", "account"],
-            capture_output=True,
-            text=True,
-            timeout=15,
-            check=False,
-        )
-    except OSError, subprocess.SubprocessError:
-        return ""
-    return result.stdout.strip()
-
-
-def make_session(credentials: Any, quota_project: str | None, pool: int = 10) -> Session:
-    """An authorized session billing quota to `quota_project` (None: no quota project)."""
-    from google.auth.transport.requests import AuthorizedSession  # noqa: PLC0415
-    from requests.adapters import HTTPAdapter  # noqa: PLC0415
-
-    if hasattr(credentials, "with_quota_project"):
-        credentials = credentials.with_quota_project(quota_project)
-    session = AuthorizedSession(credentials)  # type: ignore[no-untyped-call]
-    session.mount("https://", HTTPAdapter(pool_connections=4, pool_maxsize=pool))
-    return session
-
-
-def list_projects(session: Session) -> dict[str, str]:
-    """ACTIVE projects the account can see: id -> display name."""
-    url = "https://cloudresourcemanager.googleapis.com/v3/projects:search"
-    projects: dict[str, str] = {}
-    params = {"query": "state:ACTIVE", "pageSize": "500"}
-    for _ in range(20):  # 10,000 projects is plenty for a prompt
-        page = call(session, "GET", url, params=params)
-        for project in page.get("projects", []):
-            projects[project["projectId"]] = project.get("displayName", "")
-        if not page.get("nextPageToken"):
-            break
-        params["pageToken"] = page["nextPageToken"]
-    return projects
-
-
-def choose_project(given: str | None, credentials: Any, default: str) -> str | None:
-    """--project, or an autocomplete prompt that also accepts any typed id."""
-    if given:
-        return given
-    if not sys.stdin.isatty():
-        console.print("[red]No terminal to prompt: pass --project.[/]")
-        return None
-    projects: dict[str, str] = {}
-    if credentials is not None:
-        try:
-            projects = list_projects(make_session(credentials, None))
-        except Exception as exc:
-            console.print(f"[dim]Could not list projects ({exc}): type the id.[/]")
-    import questionary  # noqa: PLC0415
-
-    answer = questionary.autocomplete(
-        "Project to stress (Tab completes, any id accepted):",
-        choices=sorted(projects),
-        default=default,
-        meta_information=projects,
-        validate=lambda v: valid_project_id(v.strip()) or "Not a valid project id.",
-    ).ask()
-    return str(answer).strip() if answer else None
-
-
 # --- Display -------------------------------------------------------------------
 
 STYLES = {
@@ -749,7 +605,12 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         console.print(f"Authenticated as [bold]{account_of(credentials) or 'unknown'}[/]")
 
-    project = choose_project(args.project, credentials, tfvars.get("project_id", ""))
+    project = choose_project(
+        args.project,
+        credentials,
+        tfvars.get("project_id", ""),
+        "Project to stress (Tab completes, any id accepted):",
+    )
     if not project:
         return 1
     return run(args, steps, credentials, project)

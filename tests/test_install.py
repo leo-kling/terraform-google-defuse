@@ -1,0 +1,684 @@
+"""tools/install.py: pure helpers, then whole runs with fake Google, prompts and commands."""
+
+import json
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+import gcp
+import install
+from gcp import ApiError
+
+EXAMPLE = Path(__file__).resolve().parents[1] / "deploy" / "terraform.tfvars.example"
+PROJECT = "my-sandbox-123"
+ACCOUNT = "me@example.com"
+SU = f"https://serviceusage.googleapis.com/v1/projects/{PROJECT}"
+BILLING_INFO = f"https://cloudbilling.googleapis.com/v1/projects/{PROJECT}/billingInfo"
+BILLING_ACCOUNT = "https://cloudbilling.googleapis.com/v1/billingAccounts/0123AB-4567CD-89EF01"
+
+
+@pytest.fixture(autouse=True)
+def wide_console(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Panels would wrap the messages the tests look for."""
+    monkeypatch.setattr(gcp.console, "width", 300)
+
+
+# --- Fakes ------------------------------------------------------------------------------
+
+
+class FakeResponse:
+    def __init__(self, status_code: int, body: Any = None) -> None:
+        self.status_code = status_code
+        self.text = "" if body is None else json.dumps(body)
+
+    def json(self) -> Any:
+        return json.loads(self.text)
+
+
+class FakeGoogle:
+    """Service Usage + Cloud Billing + Resource Manager, in memory."""
+
+    def __init__(
+        self,
+        enabled: set[str] | None = None,
+        billing_enabled: bool = True,
+        polls_before_done: int = 1,
+        currency: FakeResponse | None = None,
+    ) -> None:
+        self.enabled = set() if enabled is None else enabled
+        self.billing_enabled = billing_enabled
+        self.polls_left = polls_before_done
+        self.currency = currency or FakeResponse(200, {"currencyCode": "EUR"})
+        self.calls: list[tuple[str, str, Any]] = []
+        self.sessions: list[str | None] = []
+
+    def session(self, _credentials: Any, quota_project: str | None) -> FakeGoogle:
+        self.sessions.append(quota_project)
+        return self
+
+    def request(self, method: str, url: str, **kwargs: Any) -> FakeResponse:  # noqa: PLR0911
+        self.calls.append((method, url, kwargs.get("json")))
+        if url.startswith(f"{SU}/services/") and method == "GET":
+            api = url.rsplit("/", 1)[1]
+            return FakeResponse(200, {"state": "ENABLED" if api in self.enabled else "DISABLED"})
+        if url == f"{SU}/services:batchEnable":
+            self.enabled |= set(kwargs["json"]["serviceIds"])
+            return FakeResponse(200, {"name": "operations/acf.p2-1", "done": False})
+        if url.endswith("operations/acf.p2-1"):
+            self.polls_left -= 1
+            return FakeResponse(200, {"name": "operations/acf.p2-1", "done": self.polls_left <= 0})
+        if url == BILLING_INFO:
+            account = "billingAccounts/0123AB-4567CD-89EF01" if self.billing_enabled else ""
+            return FakeResponse(
+                200, {"billingEnabled": self.billing_enabled, "billingAccountName": account}
+            )
+        if url == BILLING_ACCOUNT:
+            return self.currency
+        if url.endswith("/v3/projects:search"):
+            return FakeResponse(200, {"projects": [{"projectId": PROJECT, "displayName": "Box"}]})
+        return FakeResponse(404, {"error": {"message": f"no fake for {url}"}})
+
+    def urls(self, method: str = "") -> list[str]:
+        return [url for m, url, _ in self.calls if not method or m == method]
+
+
+class FakeCredentials:
+    account = ACCOUNT
+
+
+class FakeRunner:
+    def __init__(self, codes: dict[str, int] | None = None, account: str = ACCOUNT) -> None:
+        self.codes = codes or {}
+        self.account = account
+        self.commands: list[list[str]] = []
+
+    def __call__(self, command: list[str], *, capture: bool = False) -> tuple[int, str]:
+        self.commands.append(command)
+        if command[:3] == ["gcloud", "config", "get-value"]:
+            return 0, self.account + "\n"
+        if command[:3] == ["gcloud", "auth", "login"]:
+            self.account = ACCOUNT
+        return self.codes.get(" ".join(command[:3]), 0), ""
+
+    def ran(self, prefix: str) -> list[list[str]]:
+        return [c for c in self.commands if " ".join(c).startswith(prefix)]
+
+
+class FakePrompter:
+    """Answers in order; each answer is checked against the question's kind."""
+
+    def __init__(self, *answers: tuple[str, Any]) -> None:
+        self.answers = list(answers)
+        self.asked: list[tuple[str, str, Any]] = []
+
+    def next(self, kind: str, message: str, default: Any) -> Any:
+        self.asked.append((kind, message, default))
+        assert self.answers, f"unexpected {kind}: {message}"
+        expected, answer = self.answers.pop(0)
+        assert expected == kind, f"expected a {expected}, got {kind}: {message}"
+        return answer
+
+    def text(self, message: str, default: str, validate: install.Validate) -> str:
+        answer = self.next("text", message, default)
+        value = default if answer is None else str(answer)
+        assert validate(value) is True, f"{message} rejected {value!r}"
+        return value
+
+    def select(self, message: str, choices: dict[str, str], default: str) -> str:
+        answer = self.next("select", message, default)
+        value = default if answer is None else str(answer)
+        assert value in choices
+        return value
+
+    def confirm(self, message: str, default: bool) -> bool:
+        answer = self.next("confirm", message, default)
+        return default if answer is None else bool(answer)
+
+    def autocomplete(
+        self, message: str, choices: dict[str, str], default: str, validate: install.Validate
+    ) -> str:
+        answer = self.next("autocomplete", message, default)
+        value = default if answer is None else str(answer)
+        assert validate(value) is True
+        return value
+
+
+def make_env(
+    tmp_path: Path,
+    google: FakeGoogle | None = None,
+    runner: FakeRunner | None = None,
+    prompter: FakePrompter | None = None,
+    *,
+    interactive: bool = False,
+    credentials: Any = None,
+    which: Callable[[str], str | None] = lambda tool: f"/usr/bin/{tool}",
+) -> install.Env:
+    google = google or FakeGoogle()
+    creds = FakeCredentials() if credentials is None else credentials
+    return install.Env(
+        prompter=prompter or FakePrompter(),
+        interactive=interactive,
+        runner=runner or FakeRunner(),
+        which=which,
+        load_credentials=lambda: (creds, "") if creds else (None, "expired"),
+        make_session=google.session,
+        sleep=lambda _s: None,
+        tfvars=tmp_path / "terraform.tfvars",
+    )
+
+
+def all_flags(*extra: str) -> list[str]:
+    return [
+        "--project",
+        PROJECT,
+        "--budget",
+        "50",
+        "--emails",
+        "a@example.com, b@example.com",
+        "--yes",
+        *extra,
+    ]
+
+
+# --- tfvars ------------------------------------------------------------------------------
+
+
+def test_parse_tfvars_reads_the_example_file() -> None:
+    values = install.parse_tfvars(EXAMPLE.read_text())
+    assert values == {
+        "project_id": "my-project-id",
+        "monthly_budget": 50,
+        "action": "DISABLE_BILLING",
+        "alert_emails": ["me@example.com"],
+    }
+
+
+def test_parse_tfvars_handles_lists_comments_and_literals() -> None:
+    text = """
+    // comment
+    alert_emails = [
+      "a@example.com", # first
+      "b@example.com",
+    ]
+    /* block
+       comment */
+    monthly_budget = 12.5
+    anti_burst_enabled = false
+    billing_account = null
+    labels_note = "quote \\" and $${not_interpolated}"
+    """
+    assert install.parse_tfvars(text) == {
+        "alert_emails": ["a@example.com", "b@example.com"],
+        "monthly_budget": 12.5,
+        "anti_burst_enabled": False,
+        "billing_account": None,
+        "labels_note": 'quote " and ${not_interpolated}',
+    }
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'labels = { team = "x" }',
+        "monthly_budget = var.x * 2",
+        "monthly_budget =",
+        'alert_emails = ["a"',
+        "= 5",
+    ],
+)
+def test_parse_tfvars_refuses_what_it_cannot_read(text: str) -> None:
+    with pytest.raises(install.TfvarsError):
+        install.parse_tfvars(text)
+
+
+def full_settings(**overrides: Any) -> install.Settings:
+    settings = install.Settings(
+        project_id=PROJECT,
+        monthly_budget=12.5,
+        alert_emails=["a@example.com", "b@example.com"],
+        action="SHUTDOWN",
+        region="europe-west1",
+        rolling_limit=5,
+        rolling_hours=12,
+        api_calls_limit=100_000,
+        api_calls_window_hours=2,
+        api_calls_action="KILL",
+        kept={"billing_account": "0123AB-4567CD-89EF01", "anti_burst_enabled": False, "x": 1},
+    )
+    for key, value in overrides.items():
+        setattr(settings, key, value)
+    return settings
+
+
+def test_render_then_parse_round_trips() -> None:
+    values = install.tfvars_values(full_settings())
+    text = install.render_tfvars(values, "EUR")
+    assert install.parse_tfvars(text) == values
+    assert list(values) == [*install.VARIABLES, "x"]
+    assert "in the billing account currency (EUR)" in text
+    assert "# SHUTDOWN: unlinks billing, then DELETES the project" in text
+    assert 'alert_emails = ["a@example.com", "b@example.com"]' in text
+    assert "# Kept from the previous file.\nx = 1\n" in text
+    assert all(len(line) <= 88 for line in text.splitlines())
+
+
+def test_defaults_are_left_out() -> None:
+    settings = install.Settings(PROJECT, 50, ["a@example.com"])
+    values = install.tfvars_values(settings)
+    assert values == {
+        "project_id": PROJECT,
+        "monthly_budget": 50,
+        "alert_emails": ["a@example.com"],
+    }
+    text = install.render_tfvars(values)
+    assert "action =" not in text
+    assert install.parse_tfvars(text) == values
+
+
+def test_window_settings_need_their_limit() -> None:
+    values = install.tfvars_values(full_settings(rolling_limit=None, api_calls_limit=None, kept={}))
+    assert not any(k.startswith(("anti_burst", "api_calls")) for k in values)
+
+
+def test_hcl_values() -> None:
+    assert install.hcl(50.0) == "50"
+    assert install.hcl(0.05) == "0.05"
+    assert install.hcl(True) == "true"
+    assert install.hcl(None) == "null"
+    assert install.hcl('a"${b}') == '"a\\"$${b}"'
+
+
+def test_kept_from_drops_another_projects_billing_account() -> None:
+    existing = {
+        "project_id": "old-project-1",
+        "billing_account": "0123AB-4567CD-89EF01",
+        "anti_burst_enabled": False,
+        "monthly_budget": 5,
+        "custom": "x",
+    }
+    assert install.kept_from(existing, "old-project-1") == {
+        "billing_account": "0123AB-4567CD-89EF01",
+        "anti_burst_enabled": False,
+        "custom": "x",
+    }
+    assert "billing_account" not in install.kept_from(existing, PROJECT)
+
+
+# --- Answers ------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"), [("50", 50.0), (" 12,5 ", 12.5), ("1_000", 1000.0), ("0.01", 0.01)]
+)
+def test_parse_amount(text: str, expected: float) -> None:
+    assert install.parse_amount(text) == expected
+
+
+@pytest.mark.parametrize("text", ["0", "-3", "abc", "nan", "inf", "1,000.5,2"])
+def test_parse_amount_rejects(text: str) -> None:
+    with pytest.raises(ValueError, match=r"number|greater"):
+        install.parse_amount(text)
+
+
+def test_parse_emails() -> None:
+    assert install.parse_emails("a@x.io; b@y.io  a@x.io") == ["a@x.io", "b@y.io"]
+    with pytest.raises(ValueError, match="Not an e-mail"):
+        install.parse_emails("a@x.io, nope")
+    with pytest.raises(ValueError, match="1 to 5"):
+        install.parse_emails("")
+    with pytest.raises(ValueError, match="1 to 5"):
+        install.parse_emails(",".join(f"u{i}@x.io" for i in range(6)))
+
+
+def test_other_parsers() -> None:
+    assert install.parse_region(" Europe-West1 ") == "europe-west1"
+    assert install.parse_calls("100,000") == install.parse_calls("100_000") == 100_000
+    assert install.parse_hours("24") == 24
+    assert install.parse_action("shutdown") == "SHUTDOWN"
+    assert install.parse_api_calls_action("kill") == "KILL"
+    for parse, bad in [
+        (install.parse_region, "europe"),
+        (install.parse_calls, "1.5"),
+        (install.parse_calls, "0"),
+        (install.parse_hours, "0.5"),
+        (install.parse_hours, "745"),
+        (install.parse_action, "DELETE"),
+        (install.parse_api_calls_action, "NONE"),
+    ]:
+        with pytest.raises(ValueError, match=r"Not a|Must be"):
+            parse(bad)
+    assert install.validator(install.parse_calls)("x") == (
+        "Must be a whole number of calls greater than 0, not 'x'."
+    )
+
+
+def test_prefill_keeps_only_valid_values() -> None:
+    existing = {
+        "project_id": PROJECT,
+        "monthly_budget": 5,
+        "action": "EXPLODE",
+        "alert_emails": ["a@example.com"],
+        "region": "nowhere",
+        "anti_burst_rolling_limit": None,
+        "api_calls_limit": 1000,
+        "api_calls_window_hours": True,
+    }
+    assert install.prefill_from(existing) == {
+        "project_id": PROJECT,
+        "monthly_budget": 5.0,
+        "alert_emails": ["a@example.com"],
+        "api_calls_limit": 1000,
+    }
+
+
+def test_flags_parse_and_off() -> None:
+    args = install.parse_args(
+        ["--rolling-limit", "off", "--api-calls-limit", "100,000", "--action", "none"]
+    )
+    assert (args.rolling_limit, args.api_calls_limit, args.action) == (install.OFF, 100_000, "NONE")
+    with pytest.raises(SystemExit):
+        install.parse_args(["--project", "Bad_Project"])
+    with pytest.raises(SystemExit):
+        install.parse_args(["--budget", "off"])
+
+
+def test_missing_flags() -> None:
+    assert install.missing_flags(install.parse_args([]), {}) == ["--project", "--budget", "--yes"]
+    prefill = {"project_id": PROJECT, "monthly_budget": 5.0}
+    assert install.missing_flags(install.parse_args(["-y"]), prefill) == []
+
+
+def test_tofu_commands() -> None:
+    assert install.tofu_commands(yes=False) == [
+        ["tofu", "-chdir=deploy", "init", "-upgrade", "-input=false"],
+        ["tofu", "-chdir=deploy", "apply"],
+    ]
+    assert install.tofu_commands(yes=True)[1][-2:] == ["-auto-approve", "-input=false"]
+
+
+def test_state_has_resources() -> None:
+    assert install.state_has_resources(json.dumps({"resources": [{"type": "x"}]}))
+    assert not install.state_has_resources(json.dumps({"resources": []}))
+    assert not install.state_has_resources("not json")
+
+
+# --- Google Cloud calls ---------------------------------------------------------------------
+
+
+def test_preflight_api_calls_skip_enabled_apis() -> None:
+    google = FakeGoogle(enabled={"cloudresourcemanager.googleapis.com"})
+    states = install.service_states(google, PROJECT, install.BOOTSTRAP_APIS)
+    assert install.apis_to_enable(states) == ["cloudbilling.googleapis.com"]
+    assert google.urls() == [f"{SU}/services/{api}" for api in install.BOOTSTRAP_APIS]
+    assert install.apis_to_enable({}) == list(install.BOOTSTRAP_APIS)
+
+
+def test_enable_apis_polls_the_operation() -> None:
+    google = FakeGoogle(polls_before_done=3)
+    sleeps: list[float] = []
+    install.enable_apis(google, PROJECT, ["cloudbilling.googleapis.com"], sleeps.append)
+    assert google.calls[0] == (
+        "POST",
+        f"{SU}/services:batchEnable",
+        {"serviceIds": ["cloudbilling.googleapis.com"]},
+    )
+    assert google.urls("GET") == ["https://serviceusage.googleapis.com/v1/operations/acf.p2-1"] * 3
+    assert len(sleeps) == 3
+
+
+def test_enable_apis_times_out_and_reports_errors() -> None:
+    with pytest.raises(install.InstallError, match="still runs"):
+        install.enable_apis(FakeGoogle(polls_before_done=1000), PROJECT, ["x"], lambda _s: None)
+
+    class Failing(FakeGoogle):
+        def request(self, method: str, url: str, **kwargs: Any) -> FakeResponse:
+            body = {"name": "operations/1", "done": True, "error": {"message": "no [perm]"}}
+            return FakeResponse(200, body)
+
+    with pytest.raises(install.InstallError, match="failed: no"):
+        install.enable_apis(Failing(), PROJECT, ["x"], lambda _s: None)
+
+
+def disabled_error() -> ApiError:
+    body = {
+        "error": {
+            "message": "Cloud Billing API has not been used in project 1 before",
+            "status": "PERMISSION_DENIED",
+            "details": [{"reason": "SERVICE_DISABLED"}],
+        }
+    }
+    return ApiError.parse(403, json.dumps(body))
+
+
+def test_retry_propagation_waits_for_freshly_enabled_apis() -> None:
+    attempts: list[int] = []
+
+    def flaky() -> str:
+        attempts.append(1)
+        if len(attempts) < 3:
+            raise disabled_error()
+        return "ok"
+
+    assert install.retry_propagation(flaky, lambda _s: None) == "ok"
+
+    def denied() -> str:
+        raise ApiError(403, "denied", {"PERMISSION_DENIED"})
+
+    with pytest.raises(ApiError):
+        install.retry_propagation(denied, lambda _s: pytest.fail("no retry on a real 403"))
+
+
+def test_explain() -> None:
+    assert "gcloud services enable cloudbilling.googleapis.com --project p" in install.explain(
+        disabled_error(), "p"
+    )
+    assert "Owner on p" in install.explain(ApiError(403, "denied", set()), "p")
+    assert "Check the project id" in install.explain(ApiError(404, "gone", set()), "p")
+    assert install.explain(ApiError(500, "[x]", set()), "p") == "HTTP 500: \\[x]"
+
+
+# --- Whole runs ------------------------------------------------------------------------------
+
+
+def test_scripted_run_enables_apis_writes_tfvars_and_deploys(tmp_path: Path) -> None:
+    google, runner = FakeGoogle(), FakeRunner()
+    env = make_env(tmp_path, google, runner)
+    argv = all_flags("--region", "europe-west1", "--rolling-limit", "5", "--api-calls-limit", "1e3")
+    with pytest.raises(SystemExit):  # 1e3 is not a whole number of calls
+        install.main(argv, env)
+    argv[-1] = "1000"
+    assert install.main(argv, env) == 0
+
+    assert google.sessions == [PROJECT]  # every Google call billed to the chosen project
+    assert google.calls[2] == (
+        "POST",
+        f"{SU}/services:batchEnable",
+        {"serviceIds": list(install.BOOTSTRAP_APIS)},
+    )
+    assert BILLING_INFO in google.urls()
+    assert BILLING_ACCOUNT in google.urls()
+    assert install.parse_tfvars(env.tfvars.read_text()) == {
+        "project_id": PROJECT,
+        "monthly_budget": 50,
+        "alert_emails": ["a@example.com", "b@example.com"],
+        "region": "europe-west1",
+        "anti_burst_rolling_limit": 5,
+        "anti_burst_rolling_hours": 24,
+        "api_calls_limit": 1000,
+        "api_calls_window_hours": 1,
+        "api_calls_action": "ALERT",
+    }
+    assert "(EUR)" in env.tfvars.read_text()
+    assert runner.ran("tofu") == install.tofu_commands(yes=True)
+    assert not runner.ran("gcloud auth")
+
+
+def test_without_a_terminal_and_flags_it_stops_before_any_call(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    google, runner = FakeGoogle(), FakeRunner()
+    assert install.main([], make_env(tmp_path, google, runner)) == 1
+    out = capsys.readouterr().out
+    assert "run mise run install in a terminal" in out
+    assert "--project, --budget, --yes" in out
+    assert google.calls == []
+    assert runner.commands == []
+
+
+def test_rerun_without_flags_reuses_the_existing_tfvars(tmp_path: Path) -> None:
+    google = FakeGoogle(enabled=set(install.BOOTSTRAP_APIS))
+    env = make_env(tmp_path, google)
+    previous = (
+        f'project_id = "{PROJECT}"\nmonthly_budget = 5\naction = "NONE"\n'
+        'alert_emails = ["old@example.com"]\nanti_burst_rolling_limit = 1\n'
+        'billing_account = "0123AB-4567CD-89EF01"\n'
+    )
+    env.tfvars.write_text(previous)
+    assert install.main(["--yes", "--no-apply", "--budget", "8"], env) == 0
+    assert env.backup.read_text() == previous
+    assert install.parse_tfvars(env.tfvars.read_text()) == {
+        "project_id": PROJECT,
+        "monthly_budget": 8,
+        "action": "NONE",
+        "alert_emails": ["old@example.com"],
+        "billing_account": "0123AB-4567CD-89EF01",
+        "anti_burst_rolling_limit": 1,
+        "anti_burst_rolling_hours": 24,
+    }
+    assert not any("batchEnable" in url for url in google.urls())
+
+    # Same answers again: the file is left alone.
+    env.backup.unlink()
+    assert install.main(["--yes", "--no-apply", "--budget", "8"], env) == 0
+    assert not env.backup.exists()
+
+
+def test_emails_default_to_the_logged_in_account(tmp_path: Path) -> None:
+    env = make_env(tmp_path)
+    assert install.main(["--project", PROJECT, "--budget", "3", "-y", "--no-apply"], env) == 0
+    assert install.parse_tfvars(env.tfvars.read_text())["alert_emails"] == [ACCOUNT]
+
+
+def test_missing_tools(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    env = make_env(tmp_path, which=lambda tool: None if tool == "tofu" else tool)
+    assert install.main(all_flags(), env) == 1
+    assert "Not found on PATH: tofu" in capsys.readouterr().out
+
+
+def test_no_billing_stops_with_an_explanation(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    env = make_env(tmp_path, FakeGoogle(billing_enabled=False))
+    assert install.main(all_flags(), env) == 1
+    out = capsys.readouterr().out
+    assert "Billing is not enabled" in out
+    assert f"gcloud billing projects link {PROJECT}" in out
+    assert not env.tfvars.exists()
+
+
+def test_unknown_currency_still_installs(tmp_path: Path) -> None:
+    google = FakeGoogle(currency=FakeResponse(403, {"error": {"message": "denied"}}))
+    env = make_env(tmp_path, google)
+    assert install.main(all_flags("--no-apply"), env) == 0
+    assert "currency (EUR)" not in env.tfvars.read_text()
+
+
+def test_not_logged_in_without_a_terminal(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    runner = FakeRunner(account="")
+    assert install.main(all_flags(), make_env(tmp_path, runner=runner, credentials=False)) == 1
+    assert "mise run login" in capsys.readouterr().out
+    assert not runner.ran("gcloud auth")
+
+
+def test_tofu_failure_returns_its_code(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    runner = FakeRunner(codes={"tofu -chdir=deploy apply": 1})
+    assert install.main(all_flags(), make_env(tmp_path, runner=runner)) == 1
+    out = capsys.readouterr().out
+    assert "OpenTofu stopped (exit 1)" in out
+    assert "Wait a minute" in out
+
+
+def test_interactive_run(tmp_path: Path) -> None:
+    google, runner = FakeGoogle(), FakeRunner(account="")
+    prompter = FakePrompter(
+        ("confirm", True),  # run gcloud auth login
+        ("autocomplete", PROJECT),  # project
+        ("confirm", True),  # enable the 2 APIs
+        ("text", "20"),  # budget
+        ("select", "SHUTDOWN"),
+        ("text", "not-it"),  # wrong confirmation: choose again
+        ("select", None),  # default is now DISABLE_BILLING
+        ("text", None),  # e-mails: the account
+        ("autocomplete", "europe-west9"),
+        ("confirm", True),  # rolling window
+        ("text", None),  # suggested limit: budget / 10
+        ("text", "6"),  # hours
+        ("confirm", True),  # API call guard
+        ("text", None),  # 100000
+        ("text", None),  # 1 hour
+        ("select", "KILL"),
+        ("confirm", False),  # don't deploy now
+    )
+    env = make_env(tmp_path, google, runner, prompter, interactive=True)
+    assert install.main([], env) == 0
+    assert prompter.answers == []
+    assert runner.ran("gcloud auth login --update-adc")
+    assert not runner.ran("tofu")
+    assert google.sessions == [None, PROJECT]  # listing projects, then the project itself
+    assert install.parse_tfvars(env.tfvars.read_text()) == {
+        "project_id": PROJECT,
+        "monthly_budget": 20,
+        "alert_emails": [ACCOUNT],
+        "region": "europe-west9",
+        "anti_burst_rolling_limit": 2,
+        "anti_burst_rolling_hours": 6,
+        "api_calls_limit": 100_000,
+        "api_calls_window_hours": 1,
+        "api_calls_action": "KILL",
+    }
+    budget_question = next(q for q in prompter.asked if q[1].startswith("Monthly budget"))
+    assert budget_question[1] == "Monthly budget (EUR):"
+
+
+def test_interactive_flags_skip_their_questions(tmp_path: Path) -> None:
+    prompter = FakePrompter(
+        ("text", PROJECT),  # SHUTDOWN still needs the typed project id without --yes
+        ("autocomplete", None),  # region: us-central1
+        ("confirm", True),  # deploy
+    )
+    runner = FakeRunner()
+    env = make_env(tmp_path, FakeGoogle(), runner, prompter, interactive=True)
+    argv = [
+        "--project",
+        PROJECT,
+        "--budget",
+        "5",
+        "--action",
+        "SHUTDOWN",
+        "--emails",
+        ACCOUNT,
+        "--rolling-limit",
+        "off",
+        "--api-calls-limit",
+        "off",
+    ]
+    prompter.answers.insert(0, ("confirm", True))  # enable APIs
+    assert install.main(argv, env) == 0
+    assert prompter.answers == []
+    assert runner.ran("tofu") == install.tofu_commands(yes=False)
+    assert 'action = "SHUTDOWN"' in env.tfvars.read_text()
+
+
+def test_switching_project_with_a_live_state_asks_first(tmp_path: Path) -> None:
+    prompter = FakePrompter(("confirm", False))
+    google = FakeGoogle()
+    env = make_env(tmp_path, google, prompter=prompter, interactive=True)
+    env.tfvars.write_text('project_id = "old-project-1"\nmonthly_budget = 5\n')
+    env.state.write_text(json.dumps({"resources": [{"type": "google_cloudfunctions2_function"}]}))
+    assert install.main(all_flags()[:-1], env) == 1  # no --yes
+    assert "Move Defuse from old-project-1" in prompter.asked[0][1]
+    assert google.calls == []

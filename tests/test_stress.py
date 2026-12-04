@@ -1,4 +1,5 @@
-"""tools/stress.py: pure helpers and generators against fake sessions (no network)."""
+"""tools/stress.py (and the gcp.py helpers it uses): pure helpers and generators against
+fake sessions (no network)."""
 
 import json
 import threading
@@ -7,6 +8,7 @@ from typing import Any
 
 import pytest
 
+import gcp
 import stress
 
 
@@ -79,7 +81,7 @@ def error_body(message: str, status: str, reason: str = "") -> dict[str, Any]:
     ],
 )
 def test_valid_project_id(value: str, valid: bool) -> None:
-    assert stress.valid_project_id(value) is valid
+    assert gcp.valid_project_id(value) is valid
 
 
 def test_parse_tfvars_reads_string_assignments_only() -> None:
@@ -90,7 +92,7 @@ def test_parse_tfvars_reads_string_assignments_only() -> None:
         '  region = "europe-west1"\n'
         '# region = "us-east1"\n'
     )
-    assert stress.parse_tfvars(text) == {"project_id": "my-sandbox-123", "region": "europe-west1"}
+    assert gcp.parse_tfvars(text) == {"project_id": "my-sandbox-123", "region": "europe-west1"}
 
 
 def test_build_plan_filters_scales_and_estimates() -> None:
@@ -126,14 +128,12 @@ def test_defaults_stay_far_below_the_max_cost() -> None:
 
 def test_api_error_parse_reads_status_and_reasons() -> None:
     body = error_body("Vertex AI API has not been used", "PERMISSION_DENIED", "SERVICE_DISABLED")
-    error = stress.ApiError.parse(403, json.dumps(body))
+    error = gcp.ApiError.parse(403, json.dumps(body))
     assert error.reasons == {"PERMISSION_DENIED", "SERVICE_DISABLED"}
     assert error.message == "Vertex AI API has not been used"
-    listed = stress.ApiError.parse(404, json.dumps([{"error": {"message": "gone"}}]))
+    listed = gcp.ApiError.parse(404, json.dumps([{"error": {"message": "gone"}}]))
     assert listed.message == "gone"
-    assert (
-        stress.ApiError.parse(502, "<html>Bad gateway</html>").message == "<html>Bad gateway</html>"
-    )
+    assert gcp.ApiError.parse(502, "<html>Bad gateway</html>").message == "<html>Bad gateway</html>"
 
 
 @pytest.mark.parametrize(
@@ -165,7 +165,7 @@ def test_api_error_parse_reads_status_and_reasons() -> None:
 def test_explain_gives_actionable_hints(
     name: str, status: int, body: dict[str, Any], expected: str
 ) -> None:
-    error = stress.ApiError.parse(status, json.dumps(body))
+    error = gcp.ApiError.parse(status, json.dumps(body))
     assert expected in stress.explain(error, name, "p1", model="m", database="defuse")
 
 

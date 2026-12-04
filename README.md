@@ -54,14 +54,14 @@ You need **Owner** on the project and **Billing Account Administrator** (or Cost
 
 ```bash
 mise install
-mise run login   # gcloud + credentials for OpenTofu, in one browser login
-cp deploy/terraform.tfvars.example deploy/terraform.tfvars   # set project, budget, e-mails
-mise run deploy
+mise run install   # login, project, budget, action, e-mails... then deploys
 ```
+
+The installer asks a few questions, writes `deploy/terraform.tfvars` and deploys. Run it again to change a setting. Prefer doing it by hand? Run `mise run login`, copy `deploy/terraform.tfvars.example` to `deploy/terraform.tfvars`, enable two APIs OpenTofu needs on a new project (`gcloud services enable cloudresourcemanager.googleapis.com cloudbilling.googleapis.com --project PROJECT`), then `mise run deploy`.
 
 Remove it with `mise run destroy`. It leaves the `gcf-artifacts` repository and the `gcf-v2-sources-*` bucket, which Google creates for all Cloud Functions of the project: delete them by hand if Defuse was your only function.
 
-**Already using OpenTofu/Terraform?** Use the module directly. Your `google` provider needs `user_project_override = true` and `billing_project` set, because the Budgets API requires a quota project.
+**Already using OpenTofu/Terraform?** Use the module directly. Your `google` provider needs `user_project_override = true` and `billing_project` set, because the Budgets API requires a quota project. On a new project, enable `cloudresourcemanager.googleapis.com` and `cloudbilling.googleapis.com` first (on the `billing_project` too): OpenTofu needs them before it can enable the rest.
 
 ```hcl
 module "defuse" {

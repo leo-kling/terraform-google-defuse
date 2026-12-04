@@ -8,6 +8,10 @@ uv = "latest"
 description = "Log in to Google Cloud (gcloud and the credentials OpenTofu uses)"
 run = "gcloud auth login --update-adc"
 
+[tasks.install]
+description = "Guided install or update of Defuse: login, APIs, questions, tfvars, deploy"
+run = "uv run python tools/install.py"
+
 [tasks.check]
 description = "Format check, lint, types, tests and OpenTofu validation, all in parallel (--fix to format)"
 run = "uv run python tools/check.py"

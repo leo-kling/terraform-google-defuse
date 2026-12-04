@@ -26,6 +26,7 @@ mise run check    # everything CI checks, in parallel
 
 | Task | |
 |---|---|
+| `mise run install` | Guided install or update (`--help` for flags, to script it) |
 | `mise run check` | Format, lint, types, tests and OpenTofu validation, in parallel. `--fix` formats the code |
 | `mise run login` | Log in to Google Cloud (gcloud and OpenTofu) |
 | `mise run deploy` / `destroy` | Deploy or remove Defuse, using `deploy/terraform.tfvars` |
@@ -39,7 +40,7 @@ src/main.py      entry points of the two Cloud Run functions
 src/defuse/      kill switch, anti-burst, pricing, Firestore state
 tofu/            the OpenTofu module (everything that gets deployed)
 deploy/          minimal config calling the module
-tools/           check and stress scripts (not deployed)
+tools/           install, check and stress scripts, gcp.py shared helpers (not deployed)
 tests/
 ```
 

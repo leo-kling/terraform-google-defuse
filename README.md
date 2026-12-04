@@ -23,7 +23,27 @@ GCP budgets **do not cap spend**. Google says so itself, and billing data can la
 
 A runaway loop on Firestore or Gemini can cost hundreds before the first budget e-mail. Defuse is meant for side projects, students, sandboxes and small businesses, where a surprise bill hurts more than downtime.
 
-![Billing lag times](docs/billing_lag_times.png)
+```mermaid
+gantt
+    title A bug reads Firestore in a loop ($30 every 5 minutes) on a $30 budget
+    dateFormat YYYY-MM-DD HH:mm
+    axisFormat %H:%M
+    tickInterval 2hour
+
+    section Your project
+    Left alone, the loop runs 2 hours and costs $720 : crit, 2026-01-05 10:00, 2h
+
+    section Defuse
+    Usage reaches the metrics in ~5 min : 2026-01-05 10:00, 10m
+    Next check cuts billing after 10 min, about $60 spent : milestone, 2026-01-05 10:10, 0m
+
+    section Budget alert
+    No billing data yet : 2026-01-05 10:00, 14h
+    Cost data trickles in : 2026-01-06 00:00, 10h
+    First budget alert the next morning, $720 already spent : crit, milestone, 2026-01-06 10:05, 0m
+```
+
+Same bug, same budget: Defuse stops it at about $60. The budget alert alone arrives the next morning, with $720 already spent. The delays are typical ones, from the billing reverse-engineering behind this project.
 
 ## How it works
 

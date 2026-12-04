@@ -102,6 +102,12 @@ You get an e-mail when:
 - some usage cannot be priced (for example a model with no SKU yet), because that usage is then **not** counted;
 - NoBBomb itself fails.
 
+## Native spend caps
+
+Since October 2026, Google Cloud offers [spend cap budgets](https://cloud.google.com/billing/docs/how-to/budgets-spend-caps): they pause one service in one project once its estimated spend reaches a limit. Only Gemini API, Vertex AI, Cloud Run and Cloud Run functions are covered so far. Use them alongside NoBBomb: they stop the faulty service only, while NoBBomb covers the other services and stops the whole project as a last resort.
+
+NoBBomb will create them for you once the Terraform/OpenTofu `google` provider supports them. That support is [in progress](https://github.com/hashicorp/terraform-provider-google/issues/28575). Until then, set them up in the console (Billing > Budgets & alerts).
+
 ## Cost
 
 Usually nothing, or a few cents a month. The functions, the single scheduler job and the Firestore reads stay within free tiers. The function images are stored in Artifact Registry.

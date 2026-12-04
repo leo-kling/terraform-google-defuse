@@ -20,8 +20,8 @@ resource "google_billing_budget" "this" {
     specified_amount {
       # No currency_code: the budget must use the billing account currency,
       # which is also what NOBBOMB_CURRENCY is set to.
-      units = tostring(floor(var.monthly_budget))
-      nanos = floor((var.monthly_budget - floor(var.monthly_budget)) * 1000000000 + 0.5)
+      units = tostring(floor(local.budget_cents / 100))
+      nanos = (local.budget_cents % 100) * 10000000
     }
   }
 

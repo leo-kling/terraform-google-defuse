@@ -24,9 +24,8 @@ variable "action" {
 }
 
 variable "alert_emails" {
-  description = "E-mail addresses to notify (max 5)."
+  description = "E-mail addresses to notify (1 to 5)."
   type        = list(string)
-  default     = []
 }
 
 variable "billing_account" {

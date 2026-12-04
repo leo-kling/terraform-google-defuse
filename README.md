@@ -25,12 +25,12 @@ A runaway loop on Firestore or Gemini can cost hundreds before the first budget 
 
 ```mermaid
 flowchart LR
-  B[Budget] -->|hours late, every service| T[Pub/Sub] --> K[kill_switch]
-  S[Scheduler, every 5 min] --> A[anti_burst]
-  M[Cloud Monitoring usage] --> A
-  C[Billing Catalog prices] --> A
-  A -->|estimate >= budget| K
-  K --> X{{DISABLE_BILLING / SHUTDOWN / NONE}}
+  B["Budget"] -->|"hours late, all services"| T["Pub/Sub"] --> K["kill_switch"]
+  S["Scheduler (every 5 min)"] --> A["anti_burst"]
+  M["Cloud Monitoring usage"] --> A
+  C["Billing Catalog prices"] --> A
+  A -->|"estimate ≥ budget"| K
+  K --> X{{"DISABLE_BILLING / SHUTDOWN / NONE"}}
 ```
 
 Two complementary safety nets:
@@ -81,7 +81,7 @@ Main module variables (all of them are in [`tofu/variables.tf`](tofu/variables.t
 | `project_id` | *required* | Project to protect |
 | `monthly_budget` | *required* | In the billing account currency |
 | `action` | `DISABLE_BILLING` | `DISABLE_BILLING`, `SHUTDOWN` or `NONE` |
-| `alert_emails` | `[]` | Up to 5 addresses for NoBBomb alerts and budget e-mails |
+| `alert_emails` | *required* | 1 to 5 addresses for NoBBomb alerts and budget e-mails |
 | `anti_burst_enabled` | `true` | `false` keeps only the budget notifications |
 | `anti_burst_threshold_percent` | `100` | Trigger the anti-burst at this % of the budget |
 | `region` | `us-central1` | Where the functions and the Firestore database run |
@@ -94,7 +94,7 @@ The anti-burst guard estimates month-to-date cost from usage metrics multiplied 
 - **BigQuery**: on-demand query bytes, priced per location
 - **Gemini on Vertex AI**: input and output tokens, for every model. New models are priced automatically.
 
-Nothing is hard-coded per SKU. Each service is described once by a rule in [`families.py`](src/nobbomb/families.py), and SKUs and prices are re-read from the Cloud Billing Catalog every 6 hours. When several SKUs could apply (regions, Gemini variants), the **most expensive** one is used, so the estimate can only be too high, never too low.
+Nothing is hard-coded per SKU. Each service is described once by a rule in [`families.py`](src/nobbomb/families.py), and SKUs and prices are re-read from the Cloud Billing Catalog every 6 hours. When several SKUs could apply (regions, Gemini variants), the **most expensive** one is used, at its highest price tier. Free tiers are ignored, since they are shared across the whole billing account. The estimate can only be too high, never too low.
 
 You get an e-mail when:
 - the kill switch acts;
@@ -111,8 +111,15 @@ Usually nothing, or a few cents a month. The functions, the single scheduler job
 - **Not instant.** Metrics lag about 5 minutes and the check runs every 5 minutes, so a burst can still run for about 10 minutes.
 - **Watched services only** for the fast path. Anything else is caught by the budget notification, hours later.
 - **Upper bound.** If you legitimately run expensive variants (long-context Gemini, costly regions), the guard fires early. Raise `anti_burst_threshold_percent` if needed.
-- Gemini input is priced at the text rate. Audio and video input cost more.
-- Billing has to be re-enabled by hand once the kill switch has fired.
+- Gemini is priced at standard text rates. Audio and video input, and opt-in Priority requests, cost more.
+- **Not tamper-proof.** NoBBomb only acts on notifications from its own budget, but anyone who can edit the project (Editor, Owner) can change or remove it. It protects you against runaway spend, not against your own admins.
+- With `SHUTDOWN`, NoBBomb's own alert may not get out: the alerting is shut down along with the project. Billing admins still receive the budget e-mails.
+
+## After the kill switch fired
+
+1. Find and fix the cause. The alert e-mail points to the logs.
+2. Re-link the billing account in the console. With `SHUTDOWN`, first restore the project from [pending deletion](https://console.cloud.google.com/cloud-resource-manager?pendingDeletion=true).
+3. Run `mise run deploy` again. Until billing is re-linked, it refuses to run.
 
 ## Contributing
 

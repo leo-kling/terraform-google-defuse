@@ -6,16 +6,22 @@ locals {
 
   firestore_location = coalesce(var.firestore_location, var.region)
 
+  # Rounded to cents so nanos can never overflow to 1e9.
+  budget_cents = floor(var.monthly_budget * 100 + 0.5)
+
   billing_account = var.billing_account != null ? var.billing_account : data.google_project.this.billing_account
 
   # Shared by both functions so they always see the same configuration.
   function_env = {
-    NOBBOMB_PROJECT_ID            = var.project_id
-    NOBBOMB_ACTION                = var.action
-    NOBBOMB_MONTHLY_BUDGET        = tostring(var.monthly_budget)
-    NOBBOMB_CURRENCY              = data.google_billing_account.this.currency_code
-    NOBBOMB_ANTI_BURST_THRESHOLD  = tostring(var.anti_burst_threshold_percent)
-    NOBBOMB_FIRESTORE_DATABASE    = google_firestore_database.state.name
+    NOBBOMB_PROJECT_ID           = var.project_id
+    NOBBOMB_ACTION               = var.action
+    NOBBOMB_MONTHLY_BUDGET       = tostring(var.monthly_budget)
+    NOBBOMB_CURRENCY             = data.google_billing_account.this.currency_code
+    NOBBOMB_ANTI_BURST_THRESHOLD = tostring(var.anti_burst_threshold_percent)
+    NOBBOMB_FIRESTORE_DATABASE   = google_firestore_database.state.name
+    # billingAccounts/A/budgets/B -> B. The kill switch ignores messages from
+    # any other budget, so publishing to the topic is not enough to trigger it.
+    NOBBOMB_BUDGET_ID             = element(split("/", google_billing_budget.this.name), 3)
     NOBBOMB_CATALOG_REFRESH_HOURS = tostring(var.catalog_refresh_hours)
     LOG_LEVEL                     = var.log_level
   }
@@ -74,6 +80,11 @@ data "google_billing_account" "this" {
     precondition {
       condition     = local.billing_account != null && local.billing_account != ""
       error_message = "Project ${var.project_id} has no billing account linked — pass billing_account explicitly."
+    }
+    # A budget on another account would always report 0 and never fire.
+    precondition {
+      condition     = data.google_project.this.billing_account == "" || data.google_project.this.billing_account == local.billing_account
+      error_message = "billing_account (${coalesce(local.billing_account, "unset")}) is not the account linked to ${var.project_id} (${data.google_project.this.billing_account})."
     }
   }
 }

@@ -23,6 +23,8 @@ resource "google_project_iam_member" "runtime_monitoring_viewer" {
 # Read and unlink the project's billing account (DISABLE_BILLING). Granted on
 # the project, not the billing account, so it cannot touch other projects.
 resource "google_project_iam_member" "runtime_billing_project_manager" {
+  count = var.action == "DISABLE_BILLING" ? 1 : 0
+
   project = var.project_id
   role    = "roles/billing.projectManager"
   member  = google_service_account.runtime.member
@@ -54,13 +56,6 @@ resource "google_project_iam_member" "runtime_datastore_user" {
       "resource.name.startsWith(\"projects/${var.project_id}/databases/${var.firestore_database}/\")",
     ])
   }
-}
-
-# Lets the Eventarc trigger (which runs as this SA) receive budget events.
-resource "google_project_iam_member" "runtime_event_receiver" {
-  project = var.project_id
-  role    = "roles/eventarc.eventReceiver"
-  member  = google_service_account.runtime.member
 }
 
 # Invocation rights are granted per Cloud Run service (in functions.tf), never
@@ -104,10 +99,10 @@ resource "google_project_iam_member" "build_object_viewer" {
 # --- Propagation delay ------------------------------------------------------
 
 # On a fresh project the Eventarc/Cloud Build service agents and the IAM
-# grants above take up to a minute to become effective. Creating the functions
+# grants above often take one to two minutes to become effective. Creating the functions
 # immediately fails the first deploy with permission errors.
 resource "time_sleep" "iam_propagation" {
-  create_duration = "60s"
+  create_duration = "120s"
 
   depends_on = [
     google_project_service.this,
@@ -115,7 +110,6 @@ resource "time_sleep" "iam_propagation" {
     google_project_iam_member.runtime_billing_project_manager,
     google_project_iam_member.runtime_project_deleter,
     google_project_iam_member.runtime_datastore_user,
-    google_project_iam_member.runtime_event_receiver,
     google_project_iam_member.build_log_writer,
     google_project_iam_member.build_artifact_writer,
     google_project_iam_member.build_object_viewer,

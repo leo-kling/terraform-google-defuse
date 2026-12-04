@@ -122,9 +122,9 @@ resource "google_cloudfunctions2_function" "anti_burst" {
 
   service_config {
     service_account_email = google_service_account.runtime.email
-    # Cloud Scheduler calls from outside the VPC, so ingress must be open;
-    # authentication is still required (no allUsers invoker binding).
-    ingress_settings      = "ALLOW_ALL"
+    # Cloud Scheduler in the same project counts as internal traffic for
+    # Cloud Run ingress; authentication is required on top (OIDC, no allUsers).
+    ingress_settings      = "ALLOW_INTERNAL_ONLY"
     max_instance_count    = 1
     available_memory      = "512M"
     timeout_seconds       = 300

@@ -52,19 +52,19 @@ variable "billing_account" {
 }
 
 variable "alert_emails" {
-  description = "E-mail addresses notified by the NoBBomb alert policy and the budget. Empty means no alert policy (billing admins still get the budget e-mails)."
+  description = "E-mail addresses (1 to 5) notified of NoBBomb alerts, failures and budget thresholds. Billing admins also get the budget e-mails."
   type        = list(string)
-  default     = []
 
   validation {
     condition     = alltrue([for e in var.alert_emails : can(regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", e))])
     error_message = "Every entry of alert_emails must be an e-mail address."
   }
 
-  # Budgets accept at most 5 monitoring notification channels.
+  # At least one: without it, nobody hears about a kill switch that fails.
+  # At most five: the Cloud Billing budget limit on notification channels.
   validation {
-    condition     = length(var.alert_emails) <= 5
-    error_message = "alert_emails can contain at most 5 addresses (Cloud Billing budget limit)."
+    condition     = length(var.alert_emails) >= 1 && length(var.alert_emails) <= 5
+    error_message = "alert_emails must contain between 1 and 5 addresses."
   }
 }
 

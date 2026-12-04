@@ -1,9 +1,31 @@
 locals {
-  alert_filter = join(" AND ", [
+  functions_logs = join(" AND ", [
     "resource.type=\"cloud_run_revision\"",
     "resource.labels.service_name=(\"${local.kill_switch_name}\" OR \"${local.anti_burst_name}\")",
-    "(jsonPayload.nobbomb_alert=true OR severity>=ERROR)",
   ])
+
+  # Two policies, because log-match alerts are rate limited per policy: a
+  # routine error must never swallow the e-mail saying the kill switch acted.
+  alert_policies = {
+    kill_switch = {
+      name     = "NoBBomb kill switch"
+      severity = "CRITICAL"
+      period   = "300s"
+      filter   = "${local.functions_logs} AND jsonPayload.nobbomb_alert=true AND severity=CRITICAL"
+    }
+    alerts = {
+      name     = "NoBBomb alert"
+      severity = "WARNING"
+      period   = "3600s"
+      # NoBBomb alerts and errors, plus scheduler failures: if the anti-burst
+      # function rejects or fails the call, only the scheduler logs it.
+      filter = join(" OR ", [
+        # Everything except what the kill_switch policy already sends.
+        "(${local.functions_logs} AND (jsonPayload.nobbomb_alert=true OR severity>=ERROR) AND NOT (jsonPayload.nobbomb_alert=true AND severity=CRITICAL))",
+        "(resource.type=\"cloud_scheduler_job\" AND resource.labels.job_id=\"${local.anti_burst_name}\" AND severity>=ERROR)",
+      ])
+    }
+  }
 }
 
 resource "google_monitoring_notification_channel" "email" {
@@ -25,20 +47,20 @@ resource "google_monitoring_notification_channel" "email" {
 
 # NoBBomb reports through structured logs; this policy turns them into e-mails.
 resource "google_monitoring_alert_policy" "nobbomb" {
-  count = length(var.alert_emails) > 0 ? 1 : 0
+  for_each = local.alert_policies
 
   project               = var.project_id
-  display_name          = "NoBBomb alert"
+  display_name          = each.value.name
   combiner              = "OR"
-  severity              = "CRITICAL"
+  severity              = each.value.severity
   notification_channels = [for c in google_monitoring_notification_channel.email : c.name]
   user_labels           = local.labels
 
   conditions {
-    display_name = "NoBBomb alert or error log"
+    display_name = each.value.name
 
     condition_matched_log {
-      filter = local.alert_filter
+      filter = each.value.filter
       label_extractors = {
         function = "EXTRACT(resource.labels.service_name)"
       }
@@ -46,10 +68,9 @@ resource "google_monitoring_alert_policy" "nobbomb" {
   }
 
   alert_strategy {
-    # Log-match conditions require a rate limit; one mail per hour is enough
-    # to get someone looking without flooding them during a burst.
+    # Log-match conditions require a rate limit (5 minutes minimum).
     notification_rate_limit {
-      period = "3600s"
+      period = each.value.period
     }
     auto_close = "1800s"
   }

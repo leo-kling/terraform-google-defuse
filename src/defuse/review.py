@@ -16,10 +16,9 @@ from datetime import datetime
 from typing import Any, Protocol
 
 from defuse import log
-from defuse.anti_burst import AntiBurst
+from defuse.catalog import CatalogCache, price
 from defuse.config import Settings
 from defuse.families import FAMILIES, Family
-from defuse.pricing import max_cost
 from defuse.state import State
 from defuse.usage import UsageReader
 
@@ -119,14 +118,14 @@ class Reviewer:
         self,
         *,
         settings: Settings,
-        guard: AntiBurst,
+        catalog: CatalogCache,
         usage: UsageReader,
         state: State,
         gemini: Gemini,
         families: Sequence[Family] = FAMILIES,
     ) -> None:
         self.settings = settings
-        self.guard = guard
+        self.catalog = catalog  # prices only: the review never holds the kill switch
         self.usage = usage
         self.state = state
         self.gemini = gemini
@@ -157,7 +156,7 @@ class Reviewer:
 
     def collect(self, now: datetime) -> dict[str, Any]:
         s = self.settings
-        catalog = self.guard.catalog(now)
+        catalog = self.catalog.get(now)
         costs: dict[str, list[float]] = {}
         unreadable = []
         for family in self.families:
@@ -169,13 +168,19 @@ class Reviewer:
                 continue
             per_day = [0.0] * DAYS
             for series in series_list:
-                candidates = family.candidates(series.labels, catalog.get(family.name, []))
                 for day, usage in enumerate(series.days):
-                    per_day[day] += max_cost(candidates, usage)[0] if usage > 0 else 0.0
+                    if usage > 0:
+                        per_day[day] += price(family, series.labels, usage, catalog)[0]
             costs[family.name] = [round(c, 4) for c in per_day]
 
         per_api: dict[str, list[int]] = {}
-        for series in self.usage.daily_api_calls(DAYS, now):
+        try:
+            api_series = self.usage.daily_api_calls(DAYS, now)
+        except Exception:
+            log.error("Cannot read daily API calls", exc_info=True)
+            unreadable.append("api_calls")
+            api_series = []
+        for series in api_series:
             api = series.labels.get("service", "unknown")
             days = per_api.setdefault(api, [0] * DAYS)
             for day, calls in enumerate(series.days):

@@ -166,11 +166,13 @@ variable "ai_review_model" {
 variable "ai_review_schedule" {
   description = "Cron schedule (UTC) of the Gemini review."
   type        = string
-  default     = "0 7 * * *"
+  # Not on a multiple of 5 minutes: it shares the anti-burst function, which
+  # runs one request at a time.
+  default = "2 7 * * *"
 
   validation {
     condition     = can(regex("^\\S+(\\s+\\S+){4}$", trimspace(var.ai_review_schedule)))
-    error_message = "ai_review_schedule must be a 5-field cron expression, e.g. \"0 7 * * *\"."
+    error_message = "ai_review_schedule must be a 5-field cron expression, e.g. \"2 7 * * *\"."
   }
 }
 
@@ -213,8 +215,9 @@ variable "log_level" {
   default     = "INFO"
 
   validation {
-    condition     = contains(["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"], var.log_level)
-    error_message = "log_level must be one of DEBUG, INFO, WARNING, ERROR or CRITICAL."
+    # Alerts are WARNING lines: a higher level would silence them.
+    condition     = contains(["DEBUG", "INFO", "WARNING"], var.log_level)
+    error_message = "log_level must be DEBUG, INFO or WARNING (alerts are WARNING lines)."
   }
 }
 

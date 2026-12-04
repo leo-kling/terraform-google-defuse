@@ -16,7 +16,7 @@ A rewrite from scratch, and a new name.
 - **Prices are fully automatic.** Each watched service is one rule (catalog service + metric). SKUs, regions and new Gemini models are resolved from the Cloud Billing Catalog every 6 hours, in the billing account currency. Estimates are an upper bound: most expensive matching SKU, highest price tier, no free tier.
 - **State in Firestore** (a dedicated `defuse` database): price snapshot, SKU change history, alert deduplication.
 - **SHUTDOWN unlinks billing first**, as Google advises, then deletes the project.
-- Least-privilege service accounts, internal-only ingress, and the kill switch only trusts notifications from its own budget.
+- Least-privilege service accounts, internal-only ingress, and the kill switch ignores notifications from other budgets.
 
 ### Added
 - **Anti-burst windows:** the calendar month, a rolling window (for example "no more than 5 € in any 24 hours"), or both.
@@ -30,6 +30,7 @@ A rewrite from scratch, and a new name.
 - `mise run check`: every check in parallel on a live board, in about a second (`--fix` formats).
 - `mise run stress`: generates a little real paid usage on the watched services, in parallel, to test Defuse on a sandbox project. It asks for confirmation and shows the estimated cost first.
 - CI: lint, types, tests, `tofu validate`.
+- **Self-checks:** the anti-burst run checks every 5 minutes that Defuse can still unlink billing (or delete the project) and e-mails once a day if a role was removed. A failed kill is e-mailed right away as critical. With `NONE`, a budget overrun is e-mailed once a month instead of with every notification, and an exceeded month that just closed gets one e-mail.
 - `AGENTS.md`: instructions for AI coding agents, to help a user run Defuse safely or to change the code.
 
 ### Fixed

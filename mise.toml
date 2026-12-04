@@ -26,6 +26,7 @@ run = [
   "uv lock --upgrade",
   "uv export --frozen --no-dev --no-emit-project --no-header -q -o src/requirements.txt",
   "tofu -chdir=deploy init -upgrade -backend=false",
+  "tofu -chdir=tofu init -upgrade -backend=false",
 ]
 
 [tasks.deploy]

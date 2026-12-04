@@ -1,9 +1,8 @@
 """Anti-burst guard: estimate spend from live usage, act before billing data lags.
 
 Each run:
-1. Load the resolved SKU catalog from Firestore; refresh it from the Cloud
-   Billing Catalog when it is older than `catalog_refresh_hours`, and report
-   price changes and new/removed SKUs.
+1. Load the resolved SKU prices (catalog.py: cached in Firestore, refreshed
+   from the Cloud Billing Catalog every `catalog_refresh_hours`).
 2. For each enabled window (billing month to date, last N hours), read the
    usage of every family from Cloud Monitoring and price each usage series
    with its most expensive matching SKU.
@@ -15,59 +14,26 @@ alerts, or triggers the kill switch, above a limit. It catches what the cost
 estimate cannot see: a leaked API key on an unwatched API, a runaway loop.
 """
 
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
 from defuse import log
+from defuse.catalog import CatalogCache, SkuFetcher, fetch_catalog_skus, price
 from defuse.config import Action, ApiCallsAction, Settings
 from defuse.families import FAMILIES, Family
 from defuse.kill_switch import KillSwitch
-from defuse.pricing import Sku, max_cost
-from defuse.state import Catalog, CatalogSnapshot, State
+from defuse.state import Catalog, State
 from defuse.usage import BILLING_TZ, UsageReader, billing_month_start
 
 # Cloud Monitoring keeps usage metrics for 6 weeks.
 MAX_ROLLING_HOURS = 31 * 24
 
-SkuFetcher = Callable[[str, str], Iterable[Sku]]  # (service_id, currency) -> SKUs
-
-
-def fetch_catalog_skus(service_id: str, currency: str) -> Iterable[Sku]:
-    from google.cloud import billing_v1  # noqa: PLC0415 - keep cold starts light
-
-    client = billing_v1.CloudCatalogClient()
-    request = {"parent": f"services/{service_id}", "currency_code": currency, "page_size": 5000}
-    for raw in client.list_skus(request=request):
-        if sku := Sku.from_catalog(raw):
-            yield sku
-
 
 def money(amount: float) -> str:
     """2 decimals, or 2 significant digits below a cent (a 0.001 limit is not 0.00)."""
     return f"{amount:.2f}" if amount == 0 or abs(amount) >= 0.01 else f"{amount:.2g}"
-
-
-def diff_catalogs(old: Catalog, new: Catalog) -> dict[str, list[Any]]:
-    """New, removed and repriced SKUs between two snapshots."""
-    old_by_id = {s.sku_id: s for skus in old.values() for s in skus}
-    new_by_id = {s.sku_id: s for skus in new.values() for s in skus}
-    return {
-        "new": sorted(new_by_id.keys() - old_by_id.keys()),
-        "removed": sorted(old_by_id.keys() - new_by_id.keys()),
-        "repriced": [
-            {
-                "sku": sku_id,
-                "description": sku.description,
-                # Firestore rejects arrays nested in arrays: tiers as objects.
-                "old": [{"start": t.start, "price": t.unit_price} for t in old_by_id[sku_id].tiers],
-                "new": [{"start": t.start, "price": t.unit_price} for t in sku.tiers],
-            }
-            for sku_id, sku in sorted(new_by_id.items())
-            if sku_id in old_by_id and old_by_id[sku_id].tiers != sku.tiers
-        ],
-    }
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,13 +61,20 @@ class AntiBurst:
         self.state = state
         self.usage = usage
         self.kill_switch = kill_switch
-        self.fetch_skus = fetch_skus
         self.families = families
+        self.catalog = CatalogCache(
+            currency=settings.currency,
+            refresh_hours=settings.catalog_refresh_hours,
+            state=state,
+            fetch_skus=fetch_skus,
+            families=families,
+        )
 
     def run(self, now: datetime) -> dict[str, Any]:
         cur = self.settings.currency
         report: dict[str, Any] = {"currency": cur, "exceeded": False, "windows": []}
         windows = self._windows(now)
+        self._check_permissions(now)
         if self.settings.api_calls_limit is not None:
             report["api_calls"] = calls = self._api_calls(now, required=not windows)
             if calls["exceeded"]:
@@ -110,7 +83,7 @@ class AntiBurst:
                     return report  # billing is cut: no need to estimate costs
         if not windows:
             return report
-        catalog = self.catalog(now)
+        catalog = self.catalog.get(now)
         for window in windows:
             total, lines = self._estimate(catalog, window, now)
             exceeded = total >= window.limit
@@ -171,6 +144,21 @@ class AntiBurst:
                 )
             )
         return windows
+
+    def _check_permissions(self, now: datetime) -> None:
+        """A revoked role would only show when the kill switch fires: check every run."""
+        try:
+            missing = self.kill_switch.missing_permissions()
+        except Exception:
+            log.warning("Cannot check Defuse's permissions.", exc_info=True)
+            return
+        if missing and self._first("permissions", f"{now.astimezone(BILLING_TZ):%Y-%m-%d}", now):
+            s = self.settings
+            log.alert(
+                f"Defuse could not {s.action} {s.project_id} right now: its service account lacks"
+                f" {', '.join(missing)}. Run `mise run deploy` to restore its roles.",
+                missing=missing,
+            )
 
     def _api_calls(self, now: datetime, *, required: bool) -> dict[str, Any]:
         s = self.settings
@@ -238,9 +226,7 @@ class AntiBurst:
             for series in series_list:
                 if series.total <= 0:
                     continue
-                cost, sku = max_cost(
-                    family.candidates(series.labels, catalog.get(family.name, [])), series.total
-                )
+                cost, sku = price(family, series.labels, series.total, catalog)
                 if sku is None:
                     self._unpriced(family, series.labels, series.total, now)
                     continue
@@ -292,76 +278,3 @@ class AntiBurst:
         except Exception:
             log.error("Cannot read alert history from Firestore, alerting anyway.", exc_info=True)
             return True
-
-    # --- catalog --------------------------------------------------------------
-
-    def catalog(self, now: datetime) -> Catalog:
-        """Resolved SKUs per family, from the Firestore cache or a fresh catalog read."""
-        cached = self._load_cached()
-        if cached and cached.currency != self.settings.currency:
-            cached = None  # prices in another currency are useless
-        max_age = timedelta(hours=self.settings.catalog_refresh_hours)
-        if cached and now - cached.refreshed_at < max_age:
-            return cached.families
-        try:
-            fetched = self._fetch()
-        except Exception:
-            if not cached:
-                raise
-            log.error("Catalog refresh failed, using the cached one.", exc_info=True)
-            return cached.families
-        if cached:
-            # A family whose rule matches nothing anymore (catalog wording
-            # change, already reported by _fetch) keeps its last known prices.
-            for name, skus in fetched.items():
-                if not skus and cached.families.get(name):
-                    fetched[name] = cached.families[name]
-        fresh = CatalogSnapshot(now, self.settings.currency, fetched)
-        if cached:
-            self._report_changes(cached.families, fresh.families, now)
-        try:
-            self.state.save_catalog(fresh)
-        except Exception:
-            log.error("Cannot save the catalog to Firestore.", exc_info=True)
-        return fresh.families
-
-    def _load_cached(self) -> CatalogSnapshot | None:
-        try:
-            return self.state.load_catalog()
-        except Exception:
-            # Firestore is a cache here: the guard keeps working without it.
-            log.error("Cannot load the catalog from Firestore, refreshing.", exc_info=True)
-            return None
-
-    def _fetch(self) -> Catalog:
-        catalog: Catalog = {family.name: [] for family in self.families}
-        for service_id in dict.fromkeys(f.service_id for f in self.families):
-            members = [f for f in self.families if f.service_id == service_id]
-            for sku in self.fetch_skus(service_id, self.settings.currency):
-                for family in members:
-                    if family.matches(sku.description):
-                        catalog[family.name].append(sku)
-        for name, skus in catalog.items():
-            if not skus:
-                # The catalog wording changed: this family is no longer watched.
-                log.error(f"No SKU matches family {name}: its rule needs an update.", family=name)
-        return catalog
-
-    def _report_changes(self, old: Catalog, new: Catalog, now: datetime) -> None:
-        changes = diff_catalogs(old, new)
-        if not any(changes.values()):
-            return
-        log.info(
-            f"Catalog changed: {len(changes['new'])} new, {len(changes['removed'])} removed, "
-            f"{len(changes['repriced'])} repriced SKUs.",
-            changes=changes,
-        )
-        if changes["repriced"]:
-            log.alert(
-                f"{len(changes['repriced'])} watched SKU prices changed.",
-                repriced=changes["repriced"][:20],
-            )
-        try:
-            self.state.record_changes(now, changes)
-        except Exception:
-            log.error("Cannot record catalog changes to Firestore.", exc_info=True)

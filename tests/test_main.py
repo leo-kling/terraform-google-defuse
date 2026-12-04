@@ -1,6 +1,6 @@
 import base64
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -34,6 +34,14 @@ def triggered(monkeypatch: pytest.MonkeyPatch) -> list[str]:
             return "done"
 
     monkeypatch.setattr(main, "KillSwitch", Recorder)
+    seen: set[tuple[str, str]] = set()
+
+    def first_alert(_settings: Any, key: str, period: str) -> bool:
+        new = (key, period) not in seen
+        seen.add((key, period))
+        return new
+
+    monkeypatch.setattr(main, "first_alert", first_alert)  # no Firestore in tests
     return reasons
 
 
@@ -70,7 +78,33 @@ def test_kill_switch_ignores_last_month(triggered: list[str], logs: Logs) -> Non
     """Google keeps sending last month's totals for a few days into the new month."""
     payload = {"costAmount": 99, "budgetAmount": 10, "costIntervalStart": "2020-01-01T08:00:00Z"}
     main.kill_switch(event(payload))
+    main.kill_switch(event(payload))
     assert triggered == []
+    # An exceeded closed month is still worth one e-mail: something may keep running.
+    [alert] = logs.alerts
+    assert alert["message"].startswith("Last month's budget was exceeded on p")
+
+
+def test_kill_switch_month_boundary_has_a_margin(triggered: list[str]) -> None:
+    """A period start written as UTC midnight (still last month in California) is this month."""
+    start = billing_month_start(datetime.now(UTC)).astimezone(UTC) - timedelta(hours=8)
+    payload = {
+        "costAmount": 99,
+        "budgetAmount": 10,
+        "costIntervalStart": f"{start:%Y-%m-%dT%H:%M:%SZ}",
+    }
+    main.kill_switch(event(payload))
+    assert len(triggered) == 1
+
+
+def test_kill_switch_with_none_alerts_once_a_month(
+    triggered: list[str], monkeypatch: pytest.MonkeyPatch, logs: Logs
+) -> None:
+    monkeypatch.setenv("DEFUSE_ACTION", "NONE")
+    for _ in range(3):
+        main.kill_switch(event({"costAmount": 99, "budgetAmount": 10}))
+    assert len(triggered) == 1
+    assert any("already alerted this month" in e["message"] for e in logs.entries)
 
 
 def test_kill_switch_current_month(triggered: list[str]) -> None:
@@ -123,6 +157,8 @@ def ran(monkeypatch: pytest.MonkeyPatch, triggered: list[str]) -> list[str]:
             pass
 
     class Guard(Stub):
+        catalog = None
+
         def run(self, _now: datetime) -> dict[str, Any]:
             calls.append("guard")
             return {}

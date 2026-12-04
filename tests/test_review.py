@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 
-from defuse.anti_burst import AntiBurst
+from defuse.catalog import CatalogCache
 from defuse.config import Action, Settings
 from defuse.families import Family
 from defuse.pricing import Sku, Tier
@@ -52,11 +52,6 @@ class FakeGemini:
         return self.answer
 
 
-class NoKill:
-    def trigger(self, reason: str) -> str:
-        raise AssertionError("the review must never trigger the kill switch")
-
-
 def make(store: MemoryStore, gemini: FakeGemini, broken: bool = False) -> Reviewer:
     settings = Settings(
         project_id="p",
@@ -67,17 +62,16 @@ def make(store: MemoryStore, gemini: FakeGemini, broken: bool = False) -> Review
         ai_review=True,
     )
     usage: Any = FakeUsage(broken)
-    guard = AntiBurst(
-        settings=settings,
+    catalog = CatalogCache(
+        currency="EUR",
+        refresh_hours=6,
         state=State(store),
-        usage=usage,
-        kill_switch=NoKill(),  # type: ignore[arg-type]
         fetch_skus=lambda _s, _c: [SKU],
         families=(FAMILY,),
     )
     return Reviewer(
         settings=settings,
-        guard=guard,
+        catalog=catalog,
         usage=usage,
         state=State(store),
         gemini=gemini,
@@ -183,3 +177,15 @@ def test_vertex_gemini_http_error() -> None:
     session = FakeSession(FakeResponse(403, {"error": {"message": "denied"}}))
     with pytest.raises(RuntimeError, match="HTTP 403"):
         VertexGemini("p1", "m", session).generate("x", SCHEMA)
+
+
+def test_unreadable_api_calls_do_not_stop_the_review(store: MemoryStore) -> None:
+    class NoApiCalls(FakeUsage):
+        def daily_api_calls(self, days: int, now: datetime) -> list[DailySeries]:
+            raise RuntimeError("monitoring down")
+
+    reviewer = make(store, FakeGemini())
+    reviewer.usage = NoApiCalls()  # type: ignore[assignment]
+    result = reviewer.run(NOW)
+    assert result["review"]["status"] == "ok"
+    assert result["data"]["unreadable_services"] == ["api_calls"]

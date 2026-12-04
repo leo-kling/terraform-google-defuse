@@ -46,6 +46,12 @@ class FakeUsage:
 class FakeKillSwitch:
     def __init__(self) -> None:
         self.reasons: list[str] = []
+        self.missing: list[str] | Exception = []
+
+    def missing_permissions(self) -> list[str]:
+        if isinstance(self.missing, Exception):
+            raise self.missing
+        return self.missing
 
     def trigger(self, reason: str) -> str:
         self.reasons.append(reason)
@@ -419,3 +425,32 @@ def test_bad_api_calls_window_fails_the_run(store: MemoryStore) -> None:
 )
 def test_money_keeps_small_amounts_readable(amount: float, text: str) -> None:
     assert money(amount) == text
+
+
+def test_cache_for_other_families_is_refreshed(store: MemoryStore) -> None:
+    """After an upgrade adds a family, a fresh cache must not leave it unpriced."""
+    State(store).save_catalog(CatalogSnapshot(NOW, "USD", {"other": [sku("C", "Other", 1.0)]}))
+    guard, kill_switch, catalog = make(store, {"reads": [Series({}, 5_000_000)]})
+    report = guard.run(NOW + timedelta(minutes=5))
+    assert catalog.calls == 1
+    assert report["windows"][0]["estimated_cost"] == 10.0
+    assert kill_switch.reasons
+
+
+def test_missing_permissions_alert_once_a_day(store: MemoryStore, logs: Logs) -> None:
+    guard, kill_switch, _ = make(store, {})
+    kill_switch.missing = ["resourcemanager.projects.deleteBillingAssignment"]
+    guard.run(NOW)
+    guard.run(NOW + timedelta(minutes=5))
+    [alert] = logs.alerts
+    assert alert["message"].startswith("Defuse could not DISABLE_BILLING p right now")
+    assert "deleteBillingAssignment" in alert["message"]
+    guard.run(NOW + timedelta(days=1))
+    assert len(logs.alerts) == 2
+
+
+def test_permission_check_failure_does_not_stop_the_guard(store: MemoryStore, logs: Logs) -> None:
+    guard, kill_switch, _ = make(store, {"reads": [Series({}, 5_000_000)]})
+    kill_switch.missing = RuntimeError("resource manager down")
+    assert guard.run(NOW)["exceeded"]
+    assert kill_switch.reasons

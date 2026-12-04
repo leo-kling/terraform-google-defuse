@@ -150,7 +150,7 @@ You get an e-mail when:
 
 One metric to rule them all: Google counts every API request a project makes, whatever the API. The optional API call guard reads that count every 5 minutes and alerts (`ALERT`) or triggers the kill switch (`KILL`) above `api_calls_limit`. The alert names the busiest APIs.
 
-It has no idea of cost, but it sees what the anti-burst estimate cannot: the Gemini API with an AI Studio key, Maps, Translate, any API called by a leaked key or a runaway loop. Pick the limit from your usual traffic (*APIs & Services* dashboard) with a good margin. Defuse itself makes about 150 calls an hour, and a deploy a few hundred.
+It has no idea of cost, but it sees what the anti-burst estimate cannot: the Gemini API with an AI Studio key, Maps, Translate, any API called by a leaked key or by code stuck in a loop. It does not count requests made *to* your own services (Cloud Run, Cloud Functions, App Engine) or downloads from a public bucket: those are not Google API calls. Pick the limit from your usual traffic (*APIs & Services* dashboard) with a good margin. Defuse itself makes about 150 calls an hour, and a deploy a few hundred.
 
 ```hcl
 api_calls_limit  = 100000  # requests per hour
@@ -173,7 +173,7 @@ Defuse will create them for you once the Terraform/OpenTofu `google` provider su
 
 ## Cost
 
-Usually nothing, or a few cents a month: two small functions, one scheduler job, a few hundred Firestore reads a day and the function images in Artifact Registry.
+Usually nothing, or a few cents a month: two small functions, one scheduler job, a few hundred Firestore reads a day and the function images in Artifact Registry. Google plans to charge for alerting from September 2027 at the earliest; Defuse's two "stopped running" alerts would then cost about $0.70 a month.
 
 ## Limits
 
@@ -181,9 +181,10 @@ Usually nothing, or a few cents a month: two small functions, one scheduler job,
 - **Watched services only** for the cost estimate. Everything else (Gemini API through AI Studio, VMs and GPUs, network egress, Maps or SMS APIs behind a leaked key...) is only caught by the budget notification, hours or a day later, or by the [API call guard](#api-call-guard) when it is a flood of API calls. VMs, GPUs and egress make few calls: restrict your API keys, cap what you can with quotas (for example BigQuery `QueryUsagePerDay`) and use [native spend caps](#native-spend-caps).
 - **One project.** Other projects on the same billing account are not covered, including the ones AI Studio creates for you. Protect each of them ([`for_each`](#quick-start)).
 - **Upper bound.** If you legitimately run expensive variants (long-context Gemini, costly regions), the guard fires early. Raise `anti_burst_monthly_percent` or `anti_burst_rolling_limit` if needed.
-- **Can err low.** Gemini is priced at standard text rates: images, audio, video and opt-in Priority requests cost more. Usage with no matching SKU is alerted but not counted.
-- **Cutting billing is not free of side effects.** Usage until then is still billed, Google warns that some resources may be deleted for good, and a project with committed use discounts cannot be unlinked at all.
-- **Not tamper-proof.** Defuse only acts on notifications from its own budget, but anyone who can edit the project (Editor, Owner) can change or remove it. It protects you against runaway spend, not against your own admins.
+- **Can err low.** Gemini is priced at standard text rates: images, audio, video and opt-in Priority requests cost more. Other Vertex AI models (Claude, Llama, Imagen, Veo...) have no rule yet: their usage is e-mailed once a month but **not counted**.
+- **Cutting billing is not free of side effects.** Usage until then is still billed, Google warns that some resources may be deleted for good, and a project with committed use discounts cannot be unlinked at all. Neither can a project whose billing link is [locked](https://cloud.google.com/billing/docs/how-to/modify-project): unlock it, or Defuse will only report its failure.
+- **Same billing account.** The budget lives on the billing account linked at deploy time. If you move the project to another account, run `mise run deploy` again, or the budget safety net watches the old account.
+- **Not tamper-proof.** Defuse ignores notifications from other budgets, but that is a guard against mistakes, not authentication: anyone who can publish on its topic (Editor, Owner, Pub/Sub Publisher) can fake an overrun and trigger the action. Editors can also run code as Defuse's service account, or change and remove Defuse. It protects you against runaway spend, not against your own admins.
 - With `SHUTDOWN`, Defuse's own alert may not get out: the alerting is shut down along with the project. Billing admins still receive the budget e-mails.
 
 ## After the kill switch fired

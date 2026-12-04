@@ -17,6 +17,15 @@ if TYPE_CHECKING:
     from google.cloud.resourcemanager_v3 import ProjectsClient
 
 
+# What each action needs on the project (granted by the OpenTofu module).
+UNLINK = "resourcemanager.projects.deleteBillingAssignment"
+REQUIRED_PERMISSIONS = {
+    Action.DISABLE_BILLING: (UNLINK,),
+    Action.SHUTDOWN: (UNLINK, "resourcemanager.projects.delete"),
+    Action.NONE: (),
+}
+
+
 class KillSwitch:
     def __init__(
         self,
@@ -33,16 +42,38 @@ class KillSwitch:
     def trigger(self, reason: str) -> str:
         """Run the configured action. Returns what was done, for logs and tests."""
         log.warning(f"Kill switch triggered ({self.action}): {reason}", reason=reason)
-        match self.action:
-            case Action.DISABLE_BILLING:
-                return self._disable_billing(reason)
-            case Action.SHUTDOWN:
-                return self._shutdown(reason)
-            case Action.NONE:
-                log.alert(
-                    f"Budget limit reached on {self.project_id}, no action configured: {reason}"
-                )
-                return "none"
+        try:
+            match self.action:
+                case Action.DISABLE_BILLING:
+                    return self._disable_billing(reason)
+                case Action.SHUTDOWN:
+                    return self._shutdown(reason)
+                case Action.NONE:
+                    log.alert(
+                        f"Budget limit reached on {self.project_id}, no action configured: {reason}"
+                    )
+                    return "none"
+        except Exception as err:
+            # Through the CRITICAL policy (one e-mail per 5 minutes at most), not the
+            # hourly one, where a routine alert sent just before could hide it.
+            log.alert(
+                f"Kill switch FAILED on {self.project_id} ({self.action}): {err}. Spend may"
+                " continue: cut billing by hand.",
+                critical=True,
+                reason=reason,
+            )
+            raise
+
+    def missing_permissions(self) -> list[str]:
+        """Permissions the action needs but no longer has: found now, not when it fires."""
+        needed = REQUIRED_PERMISSIONS[self.action]
+        if not needed:
+            return []
+        projects = self._projects or _projects_client()
+        granted = projects.test_iam_permissions(
+            request={"resource": f"projects/{self.project_id}", "permissions": list(needed)}
+        ).permissions
+        return [p for p in needed if p not in set(granted)]
 
     def _disable_billing(self, reason: str) -> str:
         if not self._unlink_billing():

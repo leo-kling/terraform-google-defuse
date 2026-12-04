@@ -79,7 +79,7 @@ class UsageReader:
             totals = [0.0] * days
             for point in ts.points:
                 # Buckets end at now, now - 1 day...: the age gives the index.
-                age = int((now - point.interval.end_time) / day)
+                age = round((now - point.interval.end_time) / day)
                 if 0 <= age < days:
                     totals[age] += _value(point)
             out.append(DailySeries(labels=_labels(ts), days=totals))

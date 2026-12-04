@@ -52,7 +52,7 @@ You need **Owner** on the project and **Billing Account Administrator** (or Cost
 
 ```bash
 mise install
-gcloud auth application-default login
+mise run login   # gcloud + credentials for OpenTofu, in one browser login
 cp deploy/terraform.tfvars.example deploy/terraform.tfvars   # set project, budget, e-mails
 mise run deploy
 ```

@@ -4,6 +4,10 @@ opentofu = "1.13"
 python = "3.14"
 uv = "latest"
 
+[tasks.login]
+description = "Log in to Google Cloud (gcloud and the credentials OpenTofu uses)"
+run = "gcloud auth login --update-adc"
+
 [tasks.check]
 description = "Lint, type-check and test everything (same as CI)"
 run = [

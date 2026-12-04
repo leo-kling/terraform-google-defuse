@@ -20,13 +20,24 @@ resource "google_project_iam_member" "runtime_monitoring_viewer" {
   member  = google_service_account.runtime.member
 }
 
-# Read and unlink the project's billing account (DISABLE_BILLING). Granted on
-# the project, not the billing account, so it cannot touch other projects.
+# Unlink the project's billing account (DISABLE_BILLING, and SHUTDOWN which
+# unlinks first). Granted on the project, not the billing account, so it
+# cannot touch other projects.
 resource "google_project_iam_member" "runtime_billing_project_manager" {
-  count = var.action == "DISABLE_BILLING" ? 1 : 0
+  count = var.action == "NONE" ? 0 : 1
 
   project = var.project_id
   role    = "roles/billing.projectManager"
+  member  = google_service_account.runtime.member
+}
+
+# Read the project and its billing status (resourcemanager.projects.get), to
+# skip actions that are already done instead of repeating them and alerting.
+resource "google_project_iam_member" "runtime_browser" {
+  count = var.action == "NONE" ? 0 : 1
+
+  project = var.project_id
+  role    = "roles/browser"
   member  = google_service_account.runtime.member
 }
 
@@ -108,6 +119,7 @@ resource "time_sleep" "iam_propagation" {
     google_project_service.this,
     google_project_iam_member.runtime_monitoring_viewer,
     google_project_iam_member.runtime_billing_project_manager,
+    google_project_iam_member.runtime_browser,
     google_project_iam_member.runtime_project_deleter,
     google_project_iam_member.runtime_datastore_user,
     google_project_iam_member.build_log_writer,

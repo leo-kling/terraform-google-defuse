@@ -75,7 +75,7 @@ variable "anti_burst_enabled" {
 }
 
 variable "anti_burst_schedule" {
-  description = "Cron schedule (UTC) of the anti-burst check."
+  description = "Cron schedule (UTC) of the anti-burst check. Run it at least every 30 minutes: an alert fires when it has not run for an hour."
   type        = string
   default     = "*/5 * * * *"
 

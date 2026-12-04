@@ -88,3 +88,68 @@ resource "google_monitoring_alert_policy" "nobbomb" {
     EOT
   }
 }
+
+# --- Silence ------------------------------------------------------------------
+
+# Errors are alerted above, but a guard that simply stops being called logs
+# nothing: a paused or deleted scheduler job, or budget messages that never
+# reach the function (topic or push misconfigured). Google does not report
+# those either. These policies fire when the functions stop receiving calls.
+locals {
+  silence_policies = merge(
+    {
+      kill_switch = {
+        name    = "NoBBomb budget notifications stopped"
+        service = local.kill_switch_name
+        # Google sends budget notifications several times a day, even with
+        # no spend. 23.5 hours is the longest absence Monitoring supports.
+        duration = "84600s"
+        what     = "No budget notification reached the kill switch for about a day. The budget, its Pub/Sub topic or the Eventarc trigger may be broken: the budget safety net is not working."
+      }
+    },
+    var.anti_burst_enabled ? {
+      anti_burst = {
+        name     = "NoBBomb anti-burst stopped"
+        service  = local.anti_burst_name
+        duration = "3600s"
+        what     = "The anti-burst function was not called for an hour. Check the Cloud Scheduler job `${local.anti_burst_name}` (paused, deleted or failing to authenticate)."
+      }
+    } : {},
+  )
+}
+
+resource "google_monitoring_alert_policy" "silence" {
+  for_each = local.silence_policies
+
+  project               = var.project_id
+  display_name          = each.value.name
+  combiner              = "OR"
+  severity              = "WARNING"
+  notification_channels = [for c in google_monitoring_notification_channel.email : c.name]
+  user_labels           = local.labels
+
+  conditions {
+    display_name = each.value.name
+
+    condition_absent {
+      filter   = "resource.type = \"cloud_run_revision\" AND resource.label.service_name = \"${each.value.service}\" AND metric.type = \"run.googleapis.com/request_count\""
+      duration = each.value.duration
+
+      aggregations {
+        alignment_period     = "300s"
+        per_series_aligner   = "ALIGN_SUM"
+        cross_series_reducer = "REDUCE_SUM"
+      }
+    }
+  }
+
+  documentation {
+    mime_type = "text/markdown"
+    subject   = "[NoBBomb] Not running on project ${var.project_id}"
+    content   = <<-EOT
+      ${each.value.what}
+
+      This is expected right after the kill switch acted (billing unlinked or project shut down).
+    EOT
+  }
+}

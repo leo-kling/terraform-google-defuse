@@ -42,8 +42,8 @@ Two complementary safety nets:
 | Precision | exact | upper bound |
 
 Both trigger the same action:
-- `DISABLE_BILLING` (default) unlinks the billing account: paid resources stop, data is kept ([details](https://cloud.google.com/billing/docs/how-to/modify-project#disable_billing_for_a_project)).
-- `SHUTDOWN` shuts the whole project down. It can be restored for 30 days.
+- `DISABLE_BILLING` (default) unlinks the billing account: paid resources stop, data is usually kept ([details](https://cloud.google.com/billing/docs/how-to/modify-project#disable_billing_for_a_project)).
+- `SHUTDOWN` unlinks billing, then shuts the whole project down. It can be restored for 30 days.
 - `NONE` only sends an alert.
 
 ## Quick start
@@ -110,38 +110,43 @@ The anti-burst guard estimates cost from usage metrics multiplied by live catalo
 - **BigQuery**: on-demand query bytes, priced per location
 - **Gemini on Vertex AI**: input and output tokens, for every model. New models are priced automatically.
 
-Nothing is hard-coded per SKU. Each service is described once by a rule in [`families.py`](src/nobbomb/families.py), and SKUs and prices are re-read from the Cloud Billing Catalog every 6 hours. When several SKUs could apply (regions, Gemini variants), the **most expensive** one is used, at its highest price tier. Free tiers are ignored, since they are shared across the whole billing account. The estimate can only be too high, never too low.
+Nothing is hard-coded per SKU. Each service is described once by a rule in [`families.py`](src/nobbomb/families.py), and SKUs and prices are re-read from the Cloud Billing Catalog every 6 hours. When several SKUs could apply (regions, Gemini variants), the **most expensive** one is used, at its highest price tier. Free tiers and credits are ignored. The estimate is meant to err high (see [Limits](#limits) for the exceptions).
 
 You get an e-mail when:
 - the kill switch acts;
 - a watched SKU changes price;
 - some usage cannot be priced (for example a model with no SKU yet), because that usage is then **not** counted;
-- NoBBomb itself fails.
+- NoBBomb itself fails, or stops running: no budget notification for a day, or no anti-burst run for an hour.
 
 ## Native spend caps
 
-Since October 2026, Google Cloud offers [spend cap budgets](https://cloud.google.com/billing/docs/how-to/budgets-spend-caps): they pause one service in one project once its estimated spend reaches a limit. Only Gemini API, Vertex AI, Cloud Run and Cloud Run functions are covered so far. Use them alongside NoBBomb: they stop the faulty service only, while NoBBomb covers the other services and stops the whole project as a last resort.
+Since October 2026, Google Cloud offers [spend cap budgets](https://cloud.google.com/billing/docs/how-to/budgets-spend-caps): they pause one service in one project once its estimated spend reaches a limit. Only Gemini API, Vertex AI, Cloud Run and Cloud Run functions are covered so far. Use them alongside NoBBomb, especially for the **Gemini API (AI Studio)**, which the anti-burst guard does not watch: they stop the faulty service only, while NoBBomb covers the other services and stops the whole project as a last resort.
 
 NoBBomb will create them for you once the Terraform/OpenTofu `google` provider supports them. That support is [in progress](https://github.com/hashicorp/terraform-provider-google/issues/28575). Until then, set them up in the console (Billing > Budgets & alerts).
 
 ## Cost
 
-Usually nothing, or a few cents a month. The functions, the single scheduler job and the Firestore reads stay within free tiers. The function images are stored in Artifact Registry.
+Usually nothing, or a few cents a month: two small functions, one scheduler job, a few hundred Firestore reads a day and the function images in Artifact Registry.
 
 ## Limits
 
-- **Not instant.** Metrics lag about 5 minutes and the check runs every 5 minutes, so a burst can still run for about 10 minutes.
-- **Watched services only** for the fast path. Anything else is caught by the budget notification, hours later.
+- **Not instant.** Metrics lag about 5 minutes and the check runs every 5 minutes, so a burst runs for about 10 minutes at best. A single long job, such as a huge BigQuery query, is only counted once it ends.
+- **Watched services only** for the fast path. Everything else (Gemini API through AI Studio, VMs and GPUs, network egress, Maps or SMS APIs behind a leaked key...) is only caught by the budget notification, hours or a day later. Restrict your API keys, cap what you can with quotas (for example BigQuery `QueryUsagePerDay`) and use [native spend caps](#native-spend-caps).
+- **One project.** Other projects on the same billing account are not covered, including the ones AI Studio creates for you. Protect each of them ([`for_each`](#quick-start)).
 - **Upper bound.** If you legitimately run expensive variants (long-context Gemini, costly regions), the guard fires early. Raise `anti_burst_monthly_percent` or `anti_burst_rolling_limit` if needed.
-- Gemini is priced at standard text rates. Audio and video input, and opt-in Priority requests, cost more.
+- **Can err low.** Gemini is priced at standard text rates: images, audio, video and opt-in Priority requests cost more. Usage with no matching SKU is alerted but not counted.
+- **Cutting billing is not free of side effects.** Usage until then is still billed, Google warns that some resources may be deleted for good, and a project with committed use discounts cannot be unlinked at all.
 - **Not tamper-proof.** NoBBomb only acts on notifications from its own budget, but anyone who can edit the project (Editor, Owner) can change or remove it. It protects you against runaway spend, not against your own admins.
 - With `SHUTDOWN`, NoBBomb's own alert may not get out: the alerting is shut down along with the project. Billing admins still receive the budget e-mails.
 
 ## After the kill switch fired
 
 1. Find and fix the cause. The alert e-mail points to the logs.
-2. Re-link the billing account in the console. With `SHUTDOWN`, first restore the project from [pending deletion](https://console.cloud.google.com/cloud-resource-manager?pendingDeletion=true).
-3. Run `mise run deploy` again. Until billing is re-linked, it refuses to run.
+2. Raise `monthly_budget` (or the anti-burst limits) above what was already spent this month, and pause the check: `gcloud scheduler jobs pause nobbomb-anti-burst --location=REGION`. Otherwise NoBBomb cuts billing again within minutes.
+3. Re-link the billing account in the console. With `SHUTDOWN`, first restore the project from [pending deletion](https://console.cloud.google.com/cloud-resource-manager?pendingDeletion=true).
+4. Run `mise run deploy`. It applies the new limits and resumes the check. Until billing is re-linked, it refuses to run.
+
+To remove NoBBomb instead while billing is unlinked, set `billing_account` in `terraform.tfvars` before `mise run destroy`.
 
 ## Contributing
 

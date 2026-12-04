@@ -57,7 +57,7 @@ mise install
 mise run install   # login, project, budget, action, e-mails... then deploys
 ```
 
-The installer asks a few questions, writes `deploy/terraform.tfvars` and deploys. Run it again to change a setting. Prefer doing it by hand? Run `mise run login`, copy `deploy/terraform.tfvars.example` to `deploy/terraform.tfvars`, enable two APIs OpenTofu needs on a new project (`gcloud services enable cloudresourcemanager.googleapis.com cloudbilling.googleapis.com --project PROJECT`), then `mise run deploy`.
+The installer asks a few questions, writes `deploy/terraform.tfvars` and deploys. The first deploy takes about 10 minutes, mostly waiting for Google to set up the new APIs. Run it again to change a setting. Prefer doing it by hand? Run `mise run login`, copy `deploy/terraform.tfvars.example` to `deploy/terraform.tfvars`, enable two APIs OpenTofu needs on a new project (`gcloud services enable cloudresourcemanager.googleapis.com cloudbilling.googleapis.com --project PROJECT`), then `mise run deploy`.
 
 Remove it with `mise run destroy`. It leaves the `gcf-artifacts` repository and the `gcf-v2-sources-*` bucket, which Google creates for all Cloud Functions of the project: delete them by hand if Defuse was your only function.
 

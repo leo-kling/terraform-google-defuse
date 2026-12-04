@@ -85,7 +85,7 @@ resource "google_cloudfunctions2_function" "kill_switch" {
     retry_policy = "RETRY_POLICY_RETRY"
   }
 
-  depends_on = [time_sleep.iam_propagation]
+  depends_on = [time_sleep.iam_propagation, time_sleep.eventarc_propagation]
 }
 
 # Lets the Eventarc trigger push budget events to the function.

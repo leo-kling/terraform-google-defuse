@@ -118,6 +118,17 @@ resource "google_project_iam_member" "build_object_viewer" {
 
 # --- Propagation delay ------------------------------------------------------
 
+# On a brand-new project, Eventarc refuses to create the budget trigger for
+# several minutes after its API is enabled ("Caller does not have required
+# permission to use project", even for an Owner). Measured: still fails
+# after 5 minutes, works after 7 to 8; Google documents "up to seven
+# minutes". Runs alongside iam_propagation, and only on the first deploy.
+resource "time_sleep" "eventarc_propagation" {
+  create_duration = "8m"
+
+  depends_on = [google_project_service.this]
+}
+
 # On a fresh project the Eventarc/Cloud Build service agents and the IAM
 # grants above often take one to two minutes to become effective. Creating the functions
 # immediately fails the first deploy with permission errors.

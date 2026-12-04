@@ -42,7 +42,7 @@ Bugs from NoBBomb 0.1 that the rewrite removes:
 - Per-project kill targets (`KILL_TARGETS`, #8) are not carried over: use one module instance per project instead, which also gives each project its own anti-burst guard.
 
 ### Verified on a real project
-Deployed end to end on a fresh project. The anti-burst guard really unlinked billing about 3 minutes after the deploy. The test also found and fixed: a missing `serviceusage` role (the budget trigger could not be created), a race between the two functions on a new project, an anti-burst window that could not be turned off again, a failed first anti-burst call (and error e-mail) right after each deploy, a scheduler setting that changed on every deploy, and recovery steps that could not work while billing is unlinked.
+Deployed end to end on a fresh project. The anti-burst guard really unlinked billing about 3 minutes after the deploy. The test also found and fixed: a missing `serviceusage` role (the budget trigger could not be created), a race between the two functions on a new project, an anti-burst window that could not be turned off again, a failed first anti-burst call (and error e-mail) right after each deploy, a scheduler setting that changed on every deploy, and recovery steps that could not work while billing is unlinked. A second round on four brand-new projects (SHUTDOWN, two projects from one `for_each`, Europe, the installer) found two more: OpenTofu cannot start on a project where the Cloud Resource Manager API was never enabled (the installer now enables it), and Eventarc refuses the budget trigger for up to 8 minutes after its API is enabled, so the first deploy now waits for it (about 10 minutes in all).
 
 ## NoBBomb, after 0.1 (never released)
 

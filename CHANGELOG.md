@@ -24,6 +24,8 @@ A rewrite from scratch, and a new name.
 - Watched services: Firestore (reads, writes, deletes, TTL deletes), BigQuery on-demand queries per location, Gemini on Vertex AI (input and output tokens, thinking tokens included, every model).
 - Protect several projects with one module instance each (`for_each`).
 - `mise run login`: one browser login for gcloud and OpenTofu.
+- `mise run check`: every check in parallel on a live board, in about a second (`--fix` formats).
+- `mise run stress`: generates a little real paid usage on the watched services, in parallel, to test Defuse on a sandbox project. It asks for confirmation and shows the estimated cost first.
 - CI: lint, types, tests, `tofu validate`.
 
 ### Fixed

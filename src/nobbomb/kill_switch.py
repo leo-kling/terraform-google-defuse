@@ -45,13 +45,20 @@ class KillSwitch:
                 return "none"
 
     def _disable_billing(self, reason: str) -> str:
+        if not self._unlink_billing():
+            return "already_disabled"
+        log.alert(f"Billing disabled on {self.project_id}: {reason}", critical=True)
+        return "billing_disabled"
+
+    def _unlink_billing(self) -> bool:
+        """Unlink the billing account. False if it was already unlinked."""
         billing = self._billing or _billing_client()
         name = f"projects/{self.project_id}"
         try:
             info = billing.get_project_billing_info(name=name)
             if not info.billing_enabled:
                 log.info("Billing already disabled, nothing to do.")
-                return "already_disabled"
+                return False
         except exceptions.PermissionDenied:
             # Reading is only an optimisation: go on and try to unlink anyway.
             log.warning("Cannot read billing info, unlinking anyway.")
@@ -61,20 +68,34 @@ class KillSwitch:
         billing.update_project_billing_info(
             name=name, project_billing_info=ProjectBillingInfo(billing_account_name="")
         )
-        log.alert(f"Billing disabled on {self.project_id}: {reason}", critical=True)
-        return "billing_disabled"
+        return True
 
     def _shutdown(self, reason: str) -> str:
+        # Google advises unlinking billing first: a project pending deletion can
+        # keep incurring charges until the end of the billing cycle.
+        try:
+            self._unlink_billing()
+        except Exception:
+            log.error("Cannot unlink billing before shutdown, shutting down anyway.", exc_info=True)
+
         projects = self._projects or _projects_client()
+        name = f"projects/{self.project_id}"
         try:
             # Do not wait for the long-running operation: this function is
             # about to be shut down with the rest of the project.
-            projects.delete_project(name=f"projects/{self.project_id}")
+            projects.delete_project(name=name)
         except exceptions.FailedPrecondition:
+            # Also raised when deletion is blocked (e.g. a Cloud Endpoints
+            # service still exists): only "already pending" is fine.
+            from google.cloud.resourcemanager_v3 import Project  # noqa: PLC0415
+
+            if projects.get_project(name=name).state != Project.State.DELETE_REQUESTED:
+                raise
             log.info("Project already pending deletion, nothing to do.")
             return "already_shut_down"
         log.alert(
-            f"Project {self.project_id} shut down (recoverable for 30 days): {reason}",
+            f"Billing unlinked and project {self.project_id} shut down "
+            f"(recoverable for 30 days): {reason}",
             critical=True,
         )
         return "shut_down"

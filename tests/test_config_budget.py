@@ -53,11 +53,6 @@ def test_settings_rolling_window_only() -> None:
         ({"NOBBOMB_MONTHLY_BUDGET": "abc"}, "must be a number"),
         ({"NOBBOMB_MONTHLY_BUDGET": "0"}, "must be > 0"),
         ({"NOBBOMB_ACTION": "EXPLODE"}, "must be one of"),
-        ({"NOBBOMB_ANTI_BURST_MONTHLY_PERCENT": ""}, "at least one anti-burst window"),
-        (
-            {"NOBBOMB_ANTI_BURST_ROLLING_LIMIT": "5", "NOBBOMB_ANTI_BURST_ROLLING_HOURS": "1000"},
-            "1 to 744 hours",
-        ),
     ],
 )
 def test_settings_rejects_bad_values(override: dict[str, str], message: str) -> None:

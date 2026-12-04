@@ -3,6 +3,7 @@ from typing import Any
 
 import pytest
 from google.api_core import exceptions
+from google.cloud.resourcemanager_v3 import Project
 
 from nobbomb.config import Action
 from nobbomb.kill_switch import KillSwitch
@@ -27,8 +28,9 @@ class FakeBilling:
 
 
 class FakeProjects:
-    def __init__(self, error: Exception | None = None) -> None:
+    def __init__(self, error: Exception | None = None, state: str = "ACTIVE") -> None:
         self.error = error
+        self.state = state
         self.deleted: list[str] = []
 
     def delete_project(self, *, name: str) -> Any:
@@ -36,6 +38,9 @@ class FakeProjects:
             raise self.error
         self.deleted.append(name)
         return object()
+
+    def get_project(self, *, name: str) -> Any:
+        return SimpleNamespace(state=getattr(Project.State, self.state))
 
 
 def switch(action: Action, billing: Any = None, projects: Any = None) -> KillSwitch:
@@ -70,15 +75,38 @@ def test_disable_billing_failure_propagates() -> None:
         switch(Action.DISABLE_BILLING, billing=Broken()).trigger("t")
 
 
-def test_shutdown() -> None:
-    projects = FakeProjects()
-    assert switch(Action.SHUTDOWN, projects=projects).trigger("t") == "shut_down"
+def test_shutdown_unlinks_billing_then_deletes() -> None:
+    """A project pending deletion can keep incurring charges: unlink first."""
+    billing, projects = FakeBilling(), FakeProjects()
+    assert switch(Action.SHUTDOWN, billing, projects).trigger("t") == "shut_down"
+    assert billing.updates == [("projects/p", "")]
     assert projects.deleted == ["projects/p"]
 
 
+def test_shutdown_goes_on_when_unlink_fails(logs: Logs) -> None:
+    class Broken(FakeBilling):
+        def update_project_billing_info(self, *, name: str, project_billing_info: Any) -> Any:
+            raise exceptions.PermissionDenied("missing role")
+
+    projects = FakeProjects()
+    assert switch(Action.SHUTDOWN, Broken(), projects).trigger("t") == "shut_down"
+    assert projects.deleted == ["projects/p"]
+    assert any("Cannot unlink billing" in e["message"] for e in logs.errors)
+
+
 def test_shutdown_is_idempotent() -> None:
-    projects = FakeProjects(error=exceptions.FailedPrecondition("already pending deletion"))
-    assert switch(Action.SHUTDOWN, projects=projects).trigger("t") == "already_shut_down"
+    projects = FakeProjects(
+        error=exceptions.FailedPrecondition("already pending deletion"), state="DELETE_REQUESTED"
+    )
+    result = switch(Action.SHUTDOWN, FakeBilling(enabled=False), projects).trigger("t")
+    assert result == "already_shut_down"
+
+
+def test_shutdown_blocked_is_not_mistaken_for_done() -> None:
+    """FailedPrecondition also means "cannot delete" (e.g. Cloud Endpoints services left)."""
+    projects = FakeProjects(error=exceptions.FailedPrecondition("active child resource"))
+    with pytest.raises(exceptions.FailedPrecondition):
+        switch(Action.SHUTDOWN, FakeBilling(), projects).trigger("t")
 
 
 def test_none_only_alerts(logs: Logs) -> None:

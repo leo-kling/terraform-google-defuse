@@ -4,8 +4,6 @@ import os
 from dataclasses import dataclass
 from enum import StrEnum
 
-MAX_ROLLING_HOURS = 31 * 24
-
 
 class Action(StrEnum):
     """What the kill switch does when the budget is reached."""
@@ -29,13 +27,6 @@ class Settings:
     firestore_database: str = "nobbomb"
     catalog_refresh_hours: float = 6.0
     budget_id: str = ""  # only notifications from this budget are trusted
-
-    def __post_init__(self) -> None:
-        if self.anti_burst_monthly_percent is None and self.anti_burst_rolling_limit is None:
-            raise ValueError("enable at least one anti-burst window (monthly or rolling)")
-        # Cloud Monitoring keeps the usage metrics for 6 weeks.
-        if not 1 <= self.anti_burst_rolling_hours <= MAX_ROLLING_HOURS:
-            raise ValueError(f"anti-burst rolling window must be 1 to {MAX_ROLLING_HOURS} hours")
 
     @property
     def anti_burst_monthly_limit(self) -> float | None:

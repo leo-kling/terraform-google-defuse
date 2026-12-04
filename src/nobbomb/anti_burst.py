@@ -23,6 +23,9 @@ from nobbomb.pricing import Sku, max_cost
 from nobbomb.state import Catalog, CatalogSnapshot, State
 from nobbomb.usage import BILLING_TZ, UsageReader, billing_month_start
 
+# Cloud Monitoring keeps usage metrics for 6 weeks.
+MAX_ROLLING_HOURS = 31 * 24
+
 SkuFetcher = Callable[[str, str], Iterable[Sku]]  # (service_id, currency) -> SKUs
 
 
@@ -112,11 +115,18 @@ class AntiBurst:
             if exceeded:
                 report["exceeded"] = True
                 self._exceeded(window, total, now)
-                break  # the kill switch already acted (or alerted)
+                if self.settings.action is not Action.NONE:
+                    break  # billing is cut: the other window no longer matters
         return report
 
     def _windows(self, now: datetime) -> list[Window]:
         s = self.settings
+        # Checked here, not in Settings: a bad anti-burst setting must never
+        # stop the budget kill switch, which reads the same configuration.
+        if s.anti_burst_monthly_limit is None and s.anti_burst_rolling_limit is None:
+            raise ValueError("no anti-burst window enabled (monthly or rolling)")
+        if not 1 <= s.anti_burst_rolling_hours <= MAX_ROLLING_HOURS:
+            raise ValueError(f"anti-burst rolling window must be 1 to {MAX_ROLLING_HOURS} hours")
         windows = []
         if (monthly := s.anti_burst_monthly_limit) is not None:
             start = billing_month_start(now)
@@ -139,12 +149,14 @@ class AntiBurst:
     ) -> tuple[float, list[dict[str, Any]]]:
         total = 0.0
         lines: list[dict[str, Any]] = []
+        failed = 0
         for family in self.families:
             try:
                 series_list = self.usage.between(family, window.start, now)
             except Exception:
                 # One broken family must not blind the others.
                 log.error(f"Cannot read usage for {family.name}", exc_info=True, family=family.name)
+                failed += 1
                 continue
             for series in series_list:
                 if series.total <= 0:
@@ -166,6 +178,9 @@ class AntiBurst:
                         "sku_description": sku.description,
                     }
                 )
+        if self.families and failed == len(self.families):
+            # An estimate of 0 would look healthy: fail the run instead.
+            raise RuntimeError("cannot read usage for any watched service")
         return total, lines
 
     def _exceeded(self, window: Window, total: float, now: datetime) -> None:
@@ -211,12 +226,19 @@ class AntiBurst:
         if cached and now - cached.refreshed_at < max_age:
             return cached.families
         try:
-            fresh = CatalogSnapshot(now, self.settings.currency, self._fetch())
+            fetched = self._fetch()
         except Exception:
             if not cached:
                 raise
             log.error("Catalog refresh failed, using the cached one.", exc_info=True)
             return cached.families
+        if cached:
+            # A family whose rule matches nothing anymore (catalog wording
+            # change, already reported by _fetch) keeps its last known prices.
+            for name, skus in fetched.items():
+                if not skus and cached.families.get(name):
+                    fetched[name] = cached.families[name]
+        fresh = CatalogSnapshot(now, self.settings.currency, fetched)
         if cached:
             self._report_changes(cached.families, fresh.families, now)
         try:

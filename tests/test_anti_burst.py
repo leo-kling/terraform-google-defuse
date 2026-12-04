@@ -1,4 +1,5 @@
 from collections.abc import Iterable
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -268,4 +269,43 @@ def test_rolling_window_with_none_alerts_once_a_day(store: MemoryStore) -> None:
     guard.run(NOW + timedelta(hours=1))
     assert len(kill_switch.reasons) == 1
     guard.run(NOW + timedelta(days=1))
+    assert len(kill_switch.reasons) == 2
+
+
+def test_rolling_window_still_checked_with_none(store: MemoryStore) -> None:
+    """With NONE, a monthly overrun must not hide the rolling window."""
+    guard, kill_switch, _ = make(
+        store, {"reads": [Series({}, 5_000_000)]}, action=Action.NONE, rolling_limit=3
+    )
+    report = guard.run(NOW)
+    assert [w["exceeded"] for w in report["windows"]] == [True, True]
+    assert len(kill_switch.reasons) == 2
+
+
+@pytest.mark.parametrize(
+    ("monthly", "rolling", "hours", "message"),
+    [(None, None, 24, "no anti-burst window"), (100, 3, 1000, "1 to 744 hours")],
+)
+def test_bad_window_settings_fail_the_run(
+    store: MemoryStore, monthly: float | None, rolling: float | None, hours: float, message: str
+) -> None:
+    guard, _, _ = make(store, {}, monthly_percent=monthly, rolling_limit=rolling)
+    guard.settings = replace(guard.settings, anti_burst_rolling_hours=hours)
+    with pytest.raises(ValueError, match=message):
+        guard.run(NOW)
+
+
+def test_all_usage_reads_failing_fails_the_run(store: MemoryStore) -> None:
+    """An estimate of 0 because Monitoring is down must not look healthy."""
+    guard, _, _ = make(store, {}, broken={"reads"})
+    with pytest.raises(RuntimeError, match="cannot read usage"):
+        guard.run(NOW)
+
+
+def test_family_emptied_by_refresh_keeps_cached_prices(store: MemoryStore) -> None:
+    guard, kill_switch, catalog = make(store, {"reads": [Series({}, 5_000_000)]})
+    guard.run(NOW)
+    catalog.skus = []  # catalog wording changed: the rule matches nothing
+    report = guard.run(NOW + timedelta(hours=7))
+    assert report["windows"][0]["estimated_cost"] == 10.0
     assert len(kill_switch.reasons) == 2

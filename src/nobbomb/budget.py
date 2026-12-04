@@ -6,6 +6,7 @@ Format: https://cloud.google.com/billing/docs/how-to/budgets-programmatic-notifi
 import base64
 import json
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 
@@ -19,6 +20,9 @@ class BudgetNotification:
     cost: float
     budget: float
     currency: str
+    # Start of the budget period the amounts refer to. For the first days of a
+    # month, Google keeps sending last month's totals.
+    period_start: datetime | None = None
 
     @property
     def exceeded(self) -> bool:
@@ -31,6 +35,14 @@ def _number(payload: dict[str, Any], key: str) -> float:
     if isinstance(value, bool) or not isinstance(value, int | float):
         raise InvalidNotificationError(f"{key} is missing or not a number: {value!r}")
     return float(value)
+
+
+def _datetime(payload: dict[str, Any], key: str) -> datetime | None:
+    try:
+        value = datetime.fromisoformat(str(payload[key]))
+    except KeyError, ValueError:
+        return None
+    return value if value.tzinfo else None
 
 
 def parse(message_data: str | bytes) -> BudgetNotification:
@@ -50,4 +62,5 @@ def parse(message_data: str | bytes) -> BudgetNotification:
         cost=_number(payload, "costAmount"),
         budget=budget,
         currency=str(payload.get("currencyCode", "")),
+        period_start=_datetime(payload, "costIntervalStart"),
     )

@@ -10,7 +10,7 @@ from nobbomb.anti_burst import AntiBurst
 from nobbomb.config import Settings
 from nobbomb.kill_switch import KillSwitch
 from nobbomb.state import FirestoreStore, State
-from nobbomb.usage import UsageReader
+from nobbomb.usage import UsageReader, billing_month_start
 
 log.setup()
 
@@ -36,7 +36,14 @@ def kill_switch(cloud_event: Any) -> None:
     log.info(
         f"Budget notification: {notification.cost} / {notification.budget} {notification.currency}",
         budget=notification.budget_name,
+        period_start=notification.period_start.isoformat() if notification.period_start else None,
     )
+    start = notification.period_start
+    if start and start < billing_month_start(datetime.now(UTC)):
+        # Last month's totals (sent for a few days after the month ends, or a
+        # late redelivery): cutting billing now would not undo that spend.
+        log.info("Notification about a past billing month, ignored.")
+        return
     if notification.exceeded:
         KillSwitch(settings.project_id, settings.action).trigger(
             f"cost {notification.cost} {notification.currency} "

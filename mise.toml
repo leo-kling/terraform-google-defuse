@@ -21,16 +21,17 @@ description = "Generate a little REAL paid usage (Firestore, BigQuery, Gemini) o
 run = "uv run python tools/stress.py"
 
 [tasks.lock]
-description = "Upgrade Python dependencies and regenerate src/requirements.txt"
+description = "Upgrade Python dependencies (and src/requirements.txt) and OpenTofu providers"
 run = [
   "uv lock --upgrade",
   "uv export --frozen --no-dev --no-emit-project --no-header -q -o src/requirements.txt",
+  "tofu -chdir=deploy init -upgrade -backend=false",
 ]
 
 [tasks.deploy]
 description = "Deploy or update Defuse (reads deploy/terraform.tfvars)"
 dir = "deploy"
-run = ["tofu init -upgrade", "tofu apply"]
+run = ["tofu init", "tofu apply"]
 
 [tasks.destroy]
 description = "Remove Defuse from the project"

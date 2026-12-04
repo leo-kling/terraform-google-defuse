@@ -31,7 +31,7 @@ mise run check    # everything CI checks, in parallel
 | `mise run login` | Log in to Google Cloud (gcloud and OpenTofu) |
 | `mise run deploy` / `destroy` | Deploy or remove Defuse, using `deploy/terraform.tfvars` |
 | `mise run stress` | Generate real, small, paid usage on a test project (see below) |
-| `mise run lock` | Upgrade the Python dependencies |
+| `mise run lock` | Upgrade the Python dependencies and the OpenTofu providers (deploys never upgrade them on their own) |
 
 ## Layout
 

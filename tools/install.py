@@ -360,7 +360,9 @@ def prefill_from(existing: dict[str, Any]) -> dict[str, Any]:
         "project_id": lambda v: v if gcp.valid_project_id(str(v)) else None,
         "monthly_budget": parse_amount,
         "action": parse_action,
-        "alert_emails": lambda v: parse_emails(",".join(v)) if isinstance(v, list) else None,
+        "alert_emails": lambda v: (
+            parse_emails(",".join(map(str, v))) if isinstance(v, list) else None
+        ),
         "region": parse_region,
         "anti_burst_rolling_limit": parse_amount,
         "anti_burst_rolling_hours": parse_hours,
@@ -440,13 +442,19 @@ def kept_from(existing: dict[str, Any], project: str) -> dict[str, Any]:
     return kept
 
 
-def state_has_resources(text: str) -> bool:
-    """An OpenTofu state file that still manages something."""
+def state_project(text: str) -> str:
+    """The project an OpenTofu state file still manages resources in ("" if none)."""
     try:
         state = json.loads(text)
     except ValueError:
-        return False
-    return bool(isinstance(state, dict) and state.get("resources"))
+        return ""
+    resources = state.get("resources") if isinstance(state, dict) else None
+    for resource in resources if isinstance(resources, list) else []:
+        for instance in resource.get("instances") or []:
+            project = (instance.get("attributes") or {}).get("project")
+            if isinstance(project, str) and project:
+                return project
+    return ""
 
 
 def missing_flags(args: argparse.Namespace, prefill: dict[str, Any]) -> list[str]:
@@ -464,7 +472,8 @@ def missing_flags(args: argparse.Namespace, prefill: dict[str, Any]) -> list[str
 def tofu_commands(yes: bool) -> list[list[str]]:
     apply = ["tofu", "-chdir=deploy", "apply"]
     return [
-        ["tofu", "-chdir=deploy", "init", "-upgrade", "-input=false"],
+        # No -upgrade: provider versions stay those of the committed lock file.
+        ["tofu", "-chdir=deploy", "init", "-input=false"],
         apply + (["-auto-approve", "-input=false"] if yes else []),
     ]
 
@@ -758,12 +767,15 @@ class Installer:
             lambda v: gcp.valid_project_id(v.strip()) or "Not a valid project id.",
         ).strip()
 
-    def guard_project_switch(self, previous: str, project: str) -> None:
-        """deploy/ keeps ONE state: applying another project removes Defuse from the first."""
+    def guard_project_switch(self, project: str) -> None:
+        """deploy/ keeps ONE state: applying another project removes Defuse from the first.
+
+        The project comes from the state itself, not terraform.tfvars, which may be
+        missing or edited. Moving always needs a human in a terminal, even with --yes.
+        """
         state = self.env.state
-        if not previous or previous == project or not state.is_file():
-            return
-        if not state_has_resources(state.read_text(errors="replace")):
+        previous = state_project(state.read_text(errors="replace")) if state.is_file() else ""
+        if not previous or previous == project:
             return
         console.print(
             Panel(
@@ -774,7 +786,11 @@ class Installer:
                 border_style="bold red",
             )
         )
-        if not self.confirm(f"Move Defuse from {previous} to {project}?", default=False):
+        if not self.env.interactive:
+            raise InstallError(
+                f"Moving Defuse from {previous} to {project} must be confirmed in a terminal."
+            )
+        if not self.env.prompter.confirm(f"Move Defuse from {previous} to {project}?", False):
             raise InstallError("Cancelled: nothing changed.")
 
     def preflight(self, session: Session, project: str) -> Billing:
@@ -908,6 +924,7 @@ class Installer:
         """--action or a choice; SHUTDOWN must be confirmed by typing the project id."""
         action = self.args.action
         while True:
+            picked = False
             if action is None:
                 if not self.env.interactive:
                     action = default
@@ -915,8 +932,13 @@ class Installer:
                     action = self.env.prompter.select(
                         "What should happen when the budget is reached?", ACTIONS, default
                     )
-            if action != "SHUTDOWN" or self.args.yes:
+                    picked = True
+            if action != "SHUTDOWN":
                 return str(action)
+            # --yes confirms a SHUTDOWN given by --action or kept from terraform.tfvars,
+            # never one just picked in the menu: that one is typed out.
+            if self.args.yes and not picked:
+                return "SHUTDOWN"
             if not self.env.interactive:
                 raise InstallError("SHUTDOWN must be confirmed: pass --yes.")
             console.print(
@@ -1112,11 +1134,11 @@ def read_existing(path: Path) -> dict[str, Any]:
     try:
         return parse_tfvars(path.read_text(errors="replace"))
     except TfvarsError as exc:
-        console.print(
-            f"[yellow]Could not read deploy/{path.name} ({escape(str(exc))}): starting from"
-            " scratch. It is backed up before being replaced.[/]"
-        )
-        return {}
+        # Starting from scratch would silently drop guards set in this file.
+        raise InstallError(
+            f"Cannot read deploy/{path.name}: {escape(str(exc))}. Fix it, or move it away"
+            " to start from scratch."
+        ) from exc
 
 
 def install(args: argparse.Namespace, env: Env) -> int:
@@ -1134,7 +1156,7 @@ def install(args: argparse.Namespace, env: Env) -> int:
     project = installer.choose_project(credentials, prefill.get("project_id", ""))
     if not gcp.valid_project_id(project):
         raise InstallError(f"Not a valid project id: {escape(project)!r}.")
-    installer.guard_project_switch(prefill.get("project_id", ""), project)
+    installer.guard_project_switch(project)
 
     console.rule(f"Pre-flight on {project}", align="left")
     billing = installer.preflight(env.make_session(credentials, project), project)

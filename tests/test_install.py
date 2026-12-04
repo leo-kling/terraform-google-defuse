@@ -393,16 +393,22 @@ def test_missing_flags() -> None:
 
 def test_tofu_commands() -> None:
     assert install.tofu_commands(yes=False) == [
-        ["tofu", "-chdir=deploy", "init", "-upgrade", "-input=false"],
+        ["tofu", "-chdir=deploy", "init", "-input=false"],
         ["tofu", "-chdir=deploy", "apply"],
     ]
     assert install.tofu_commands(yes=True)[1][-2:] == ["-auto-approve", "-input=false"]
 
 
-def test_state_has_resources() -> None:
-    assert install.state_has_resources(json.dumps({"resources": [{"type": "x"}]}))
-    assert not install.state_has_resources(json.dumps({"resources": []}))
-    assert not install.state_has_resources("not json")
+def live_state(project: str) -> str:
+    instance = {"attributes": {"project": project, "name": "defuse-kill-switch"}}
+    return json.dumps({"resources": [{"type": "x", "instances": [instance]}]})
+
+
+def test_state_project() -> None:
+    assert install.state_project(live_state("old-project-1")) == "old-project-1"
+    assert install.state_project(json.dumps({"resources": []})) == ""
+    assert install.state_project(json.dumps({"resources": [{"instances": [{}]}]})) == ""
+    assert install.state_project("not json") == ""
 
 
 # --- Google Cloud calls ---------------------------------------------------------------------
@@ -693,7 +699,49 @@ def test_switching_project_with_a_live_state_asks_first(tmp_path: Path) -> None:
     google = FakeGoogle()
     env = make_env(tmp_path, google, prompter=prompter, interactive=True)
     env.tfvars.write_text('project_id = "old-project-1"\nmonthly_budget = 5\n')
-    env.state.write_text(json.dumps({"resources": [{"type": "google_cloudfunctions2_function"}]}))
-    assert install.main(all_flags()[:-1], env) == 1  # no --yes
+    env.state.write_text(live_state("old-project-1"))
+    assert install.main(all_flags(), env) == 1  # --yes does not answer this one
     assert "Move Defuse from old-project-1" in prompter.asked[0][1]
     assert google.calls == []
+
+
+def test_switching_project_reads_the_state_not_the_tfvars(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A missing tfvars must not hide that deploy/ protects another project."""
+    google, runner = FakeGoogle(), FakeRunner()
+    env = make_env(tmp_path, google, runner)
+    env.state.write_text(live_state("old-project-1"))
+    assert install.main(all_flags(), env) == 1
+    assert "must be confirmed in a terminal" in capsys.readouterr().out
+    assert google.calls == []
+    assert not runner.ran("tofu")
+
+
+def test_unreadable_tfvars_stops_instead_of_dropping_settings(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    google = FakeGoogle()
+    env = make_env(tmp_path, google)
+    env.tfvars.write_text("api_calls_limit = { a = 1 }\n")
+    assert install.main(all_flags(), env) == 1
+    assert "Cannot read deploy/terraform.tfvars" in capsys.readouterr().out
+    assert google.calls == []
+
+
+def test_shutdown_picked_in_the_menu_is_typed_even_with_yes(tmp_path: Path) -> None:
+    prompter = FakePrompter(
+        ("select", "SHUTDOWN"),
+        ("text", "nope"),  # wrong id: back to the menu
+        ("select", "NONE"),
+    )
+    env = make_env(tmp_path, prompter=prompter, interactive=True)
+    installer = install.Installer(install.parse_args(["--yes"]), env)
+    assert installer.ask_action(PROJECT, "DISABLE_BILLING") == "NONE"
+    assert prompter.answers == []
+
+
+def test_shutdown_given_by_flag_is_confirmed_by_yes(tmp_path: Path) -> None:
+    env = make_env(tmp_path, prompter=FakePrompter(), interactive=True)
+    installer = install.Installer(install.parse_args(["--yes", "--action", "SHUTDOWN"]), env)
+    assert installer.ask_action(PROJECT, "DISABLE_BILLING") == "SHUTDOWN"

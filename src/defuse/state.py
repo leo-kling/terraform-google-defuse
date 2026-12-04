@@ -1,4 +1,4 @@
-"""Persistent state in NoBBomb's own Firestore database.
+"""Persistent state in Defuse's own Firestore database.
 
 - `state/catalog`: last resolved SKUs per family (one compressed blob, so a run
   costs a single read).
@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol
 
-from nobbomb.pricing import Sku
+from defuse.pricing import Sku
 
 Catalog = dict[str, list[Sku]]  # family name -> SKUs
 

@@ -4,7 +4,7 @@ data "archive_file" "source" {
   type       = "zip"
   source_dir = "${path.module}/../src"
   # One file per project: several module instances (for_each) build in parallel.
-  output_path = "${path.root}/.terraform/tmp/nobbomb-src-${var.project_id}.zip"
+  output_path = "${path.root}/.terraform/tmp/defuse-src-${var.project_id}.zip"
   # Fixed mode so the hash (and therefore redeploys) does not depend on the
   # checkout's umask or OS.
   output_file_mode = "0644"
@@ -24,7 +24,7 @@ resource "random_id" "source_bucket" {
 
 resource "google_storage_bucket" "source" {
   project                     = var.project_id
-  name                        = "${var.project_id}-nobbomb-src-${random_id.source_bucket.hex}"
+  name                        = "${var.project_id}-defuse-src-${random_id.source_bucket.hex}"
   location                    = var.region
   uniform_bucket_level_access = true
   public_access_prevention    = "enforced"
@@ -39,7 +39,7 @@ resource "google_storage_bucket" "source" {
 # revision of both functions.
 resource "google_storage_bucket_object" "source" {
   bucket = google_storage_bucket.source.name
-  name   = "nobbomb-src-${data.archive_file.source.output_md5}.zip"
+  name   = "defuse-src-${data.archive_file.source.output_md5}.zip"
   source = data.archive_file.source.output_path
 }
 
@@ -161,16 +161,14 @@ resource "google_cloud_scheduler_job" "anti_burst" {
   project          = var.project_id
   region           = var.region
   name             = local.anti_burst_name
-  description      = "Triggers the NoBBomb anti-burst check."
+  description      = "Triggers the Defuse anti-burst check."
   schedule         = var.anti_burst_schedule
   time_zone        = "Etc/UTC"
   attempt_deadline = "320s"
 
-  # The next tick is never more than a few minutes away; retrying would only
-  # pile up overlapping runs.
-  retry_config {
-    retry_count = 0
-  }
+  # No retry_config: the default (no retries) is what we want, since the next
+  # tick is a few minutes away. Declaring retry_count = 0 causes a perpetual
+  # diff, because the API omits zero values.
 
   http_target {
     http_method = "POST"
@@ -182,5 +180,14 @@ resource "google_cloud_scheduler_job" "anti_burst" {
     }
   }
 
-  depends_on = [google_cloud_run_v2_service_iam_member.anti_burst_invoker]
+  depends_on = [time_sleep.anti_burst_invoker_propagation]
+}
+
+# The invoker grant takes about a minute to apply: without this wait, the
+# first scheduled call right after a deploy fails with a 403 and an error e-mail.
+resource "time_sleep" "anti_burst_invoker_propagation" {
+  count = var.anti_burst_enabled ? 1 : 0
+
+  create_duration = "90s"
+  depends_on      = [google_cloud_run_v2_service_iam_member.anti_burst_invoker]
 }

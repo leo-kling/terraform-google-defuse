@@ -1,5 +1,5 @@
 variable "project_id" {
-  description = "ID of the project to protect. NoBBomb is deployed into this project and watches its spend only."
+  description = "ID of the project to protect. Defuse is deployed into this project and watches its spend only."
   type        = string
 
   validation {
@@ -52,7 +52,7 @@ variable "billing_account" {
 }
 
 variable "alert_emails" {
-  description = "E-mail addresses (1 to 5) notified of NoBBomb alerts, failures and budget thresholds. Billing admins also get the budget e-mails."
+  description = "E-mail addresses (1 to 5) notified of Defuse alerts, failures and budget thresholds. Billing admins also get the budget e-mails."
   type        = list(string)
 
   validation {
@@ -130,9 +130,9 @@ variable "catalog_refresh_hours" {
 }
 
 variable "firestore_database" {
-  description = "Name of the dedicated Firestore database created for NoBBomb state. The project's (default) database is never touched."
+  description = "Name of the dedicated Firestore database created for Defuse state. The project's (default) database is never touched."
   type        = string
-  default     = "nobbomb"
+  default     = "defuse"
 
   validation {
     condition     = can(regex("^[a-z][a-z0-9-]{2,61}[a-z0-9]$", var.firestore_database))
@@ -163,7 +163,7 @@ variable "log_level" {
 }
 
 variable "labels" {
-  description = "Labels added to every NoBBomb resource that supports them."
+  description = "Labels added to every Defuse resource that supports them."
   type        = map(string)
   default     = {}
 

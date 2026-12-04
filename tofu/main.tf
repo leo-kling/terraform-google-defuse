@@ -1,8 +1,8 @@
 locals {
-  kill_switch_name = "nobbomb-kill-switch"
-  anti_burst_name  = "nobbomb-anti-burst"
+  kill_switch_name = "defuse-kill-switch"
+  anti_burst_name  = "defuse-anti-burst"
 
-  labels = merge({ app = "nobbomb" }, var.labels)
+  labels = merge({ app = "defuse" }, var.labels)
 
   firestore_location = coalesce(var.firestore_location, var.region)
 
@@ -13,21 +13,21 @@ locals {
 
   # Shared by both functions so they always see the same configuration.
   function_env = {
-    NOBBOMB_PROJECT_ID     = var.project_id
-    NOBBOMB_ACTION         = var.action
-    NOBBOMB_MONTHLY_BUDGET = tostring(var.monthly_budget)
-    NOBBOMB_CURRENCY       = data.google_billing_account.this.currency_code
+    DEFUSE_PROJECT_ID     = var.project_id
+    DEFUSE_ACTION         = var.action
+    DEFUSE_MONTHLY_BUDGET = tostring(var.monthly_budget)
+    DEFUSE_CURRENCY       = data.google_billing_account.this.currency_code
     # "off", not "": the provider ignores a change to an empty value, so a
     # window could never be turned off again.
-    NOBBOMB_ANTI_BURST_MONTHLY_PERCENT = var.anti_burst_monthly_percent == null ? "off" : tostring(var.anti_burst_monthly_percent)
-    NOBBOMB_ANTI_BURST_ROLLING_LIMIT   = var.anti_burst_rolling_limit == null ? "off" : tostring(var.anti_burst_rolling_limit)
-    NOBBOMB_ANTI_BURST_ROLLING_HOURS   = tostring(var.anti_burst_rolling_hours)
-    NOBBOMB_FIRESTORE_DATABASE         = google_firestore_database.state.name
+    DEFUSE_ANTI_BURST_MONTHLY_PERCENT = var.anti_burst_monthly_percent == null ? "off" : tostring(var.anti_burst_monthly_percent)
+    DEFUSE_ANTI_BURST_ROLLING_LIMIT   = var.anti_burst_rolling_limit == null ? "off" : tostring(var.anti_burst_rolling_limit)
+    DEFUSE_ANTI_BURST_ROLLING_HOURS   = tostring(var.anti_burst_rolling_hours)
+    DEFUSE_FIRESTORE_DATABASE         = google_firestore_database.state.name
     # billingAccounts/A/budgets/B -> B. The kill switch ignores messages from
     # any other budget, so publishing to the topic is not enough to trigger it.
-    NOBBOMB_BUDGET_ID             = element(split("/", google_billing_budget.this.name), 3)
-    NOBBOMB_CATALOG_REFRESH_HOURS = tostring(var.catalog_refresh_hours)
-    LOG_LEVEL                     = var.log_level
+    DEFUSE_BUDGET_ID             = element(split("/", google_billing_budget.this.name), 3)
+    DEFUSE_CATALOG_REFRESH_HOURS = tostring(var.catalog_refresh_hours)
+    LOG_LEVEL                    = var.log_level
   }
 
   services = toset([
@@ -57,7 +57,7 @@ resource "google_project_service" "this" {
   project = var.project_id
   service = each.value
 
-  # Other workloads in the project may rely on these APIs: removing NoBBomb
+  # Other workloads in the project may rely on these APIs: removing Defuse
   # must not break them.
   disable_on_destroy = false
 }
@@ -95,7 +95,7 @@ data "google_billing_account" "this" {
 
 # --- State ------------------------------------------------------------------
 
-# Dedicated database so NoBBomb never reads or writes the project's (default)
+# Dedicated database so Defuse never reads or writes the project's (default)
 # database, and so its IAM grant can be scoped to this database only.
 resource "google_firestore_database" "state" {
   project     = var.project_id

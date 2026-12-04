@@ -1,6 +1,6 @@
 [project]
-name = "nobbomb"
-version = "2.0.0"
+name = "defuse"
+version = "1.0.0"
 description = "GCP billing kill switch and anti-burst guard."
 license = "MIT"
 requires-python = ">=3.14"

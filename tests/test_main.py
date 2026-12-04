@@ -7,15 +7,15 @@ from typing import Any
 import pytest
 
 import main
-from nobbomb.usage import billing_month_start
+from defuse.usage import billing_month_start
 from tests.conftest import Logs
 
 ENV = {
-    "NOBBOMB_PROJECT_ID": "p",
-    "NOBBOMB_MONTHLY_BUDGET": "10",
-    "NOBBOMB_CURRENCY": "USD",
-    "NOBBOMB_ACTION": "DISABLE_BILLING",
-    "NOBBOMB_BUDGET_ID": "b-123",
+    "DEFUSE_PROJECT_ID": "p",
+    "DEFUSE_MONTHLY_BUDGET": "10",
+    "DEFUSE_CURRENCY": "USD",
+    "DEFUSE_ACTION": "DISABLE_BILLING",
+    "DEFUSE_BUDGET_ID": "b-123",
 }
 
 
@@ -88,8 +88,8 @@ def test_kill_switch_survives_anti_burst_settings(
     triggered: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Both anti-burst windows off (anti-burst disabled) must not break the kill switch."""
-    monkeypatch.setenv("NOBBOMB_ANTI_BURST_MONTHLY_PERCENT", "")
-    monkeypatch.setenv("NOBBOMB_ANTI_BURST_ROLLING_LIMIT", "")
+    monkeypatch.setenv("DEFUSE_ANTI_BURST_MONTHLY_PERCENT", "")
+    monkeypatch.setenv("DEFUSE_ANTI_BURST_ROLLING_LIMIT", "")
     main.kill_switch(event({"costAmount": 99, "budgetAmount": 10}))
     assert len(triggered) == 1
 

@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
-from nobbomb.families import Family
+from defuse.families import Family
 
 # Cloud Billing months follow US Pacific time, not UTC.
 BILLING_TZ = ZoneInfo("America/Los_Angeles")

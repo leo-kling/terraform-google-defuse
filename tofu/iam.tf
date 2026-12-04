@@ -1,4 +1,4 @@
-# Every grant below is the minimum the code needs. NoBBomb can unlink billing
+# Every grant below is the minimum the code needs. Defuse can unlink billing
 # or delete the project, so its identity must not be able to do anything else.
 
 # --- Runtime identity -------------------------------------------------------
@@ -6,9 +6,9 @@
 # Used by both functions, the Eventarc trigger and the scheduler job.
 resource "google_service_account" "runtime" {
   project      = var.project_id
-  account_id   = "nobbomb"
-  display_name = "NoBBomb runtime"
-  description  = "Runs the NoBBomb functions; can unlink billing from (or delete) ${var.project_id}."
+  account_id   = "defuse"
+  display_name = "Defuse runtime"
+  description  = "Runs the Defuse functions; can unlink billing from (or delete) ${var.project_id}."
 
   depends_on = [google_project_service.this]
 }
@@ -59,7 +59,7 @@ resource "google_project_iam_member" "runtime_project_deleter" {
   member  = google_service_account.runtime.member
 }
 
-# Read/write NoBBomb state, restricted to the dedicated database so the
+# Read/write Defuse state, restricted to the dedicated database so the
 # project's other Firestore data stays out of reach.
 resource "google_project_iam_member" "runtime_datastore_user" {
   project = var.project_id
@@ -67,9 +67,9 @@ resource "google_project_iam_member" "runtime_datastore_user" {
   member  = google_service_account.runtime.member
 
   condition {
-    title       = "nobbomb-database-only"
+    title       = "defuse-database-only"
     description = "Only the ${var.firestore_database} Firestore database."
-    # Exact match plus a trailing "/" so a database named e.g. "nobbomb2" is
+    # Exact match plus a trailing "/" so a database named e.g. "defuse2" is
     # not covered by a plain prefix match.
     expression = join(" || ", [
       "resource.name == \"projects/${var.project_id}/databases/${var.firestore_database}\"",
@@ -87,9 +87,9 @@ resource "google_project_iam_member" "runtime_datastore_user" {
 # functions are built with a dedicated, minimal SA.
 resource "google_service_account" "build" {
   project      = var.project_id
-  account_id   = "nobbomb-build"
-  display_name = "NoBBomb build"
-  description  = "Builds the NoBBomb function images with Cloud Build."
+  account_id   = "defuse-build"
+  display_name = "Defuse build"
+  description  = "Builds the Defuse function images with Cloud Build."
 
   depends_on = [google_project_service.this]
 }

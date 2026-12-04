@@ -15,13 +15,13 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from nobbomb import log
-from nobbomb.config import Action, Settings
-from nobbomb.families import FAMILIES, Family
-from nobbomb.kill_switch import KillSwitch
-from nobbomb.pricing import Sku, max_cost
-from nobbomb.state import Catalog, CatalogSnapshot, State
-from nobbomb.usage import BILLING_TZ, UsageReader, billing_month_start
+from defuse import log
+from defuse.config import Action, Settings
+from defuse.families import FAMILIES, Family
+from defuse.kill_switch import KillSwitch
+from defuse.pricing import Sku, max_cost
+from defuse.state import Catalog, CatalogSnapshot, State
+from defuse.usage import BILLING_TZ, UsageReader, billing_month_start
 
 # Cloud Monitoring keeps usage metrics for 6 weeks.
 MAX_ROLLING_HOURS = 31 * 24
@@ -202,7 +202,7 @@ class AntiBurst:
         key = f"unpriced:{family.name}:" + ",".join(f"{k}={v}" for k, v in sorted(labels.items()))
         if self._first(key, f"{billing_month_start(now):%Y-%m}", now):
             log.alert(
-                f"Usage NoBBomb cannot price, NOT counted in the estimate: {family.name} {labels}",
+                f"Usage Defuse cannot price, NOT counted in the estimate: {family.name} {labels}",
                 family=family.name,
                 labels=labels,
                 usage=usage,

@@ -5,8 +5,8 @@ import pytest
 from google.api_core import exceptions
 from google.cloud.resourcemanager_v3 import Project
 
-from nobbomb.config import Action
-from nobbomb.kill_switch import KillSwitch
+from defuse.config import Action
+from defuse.kill_switch import KillSwitch
 from tests.conftest import Logs
 
 

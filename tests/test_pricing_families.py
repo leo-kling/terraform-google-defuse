@@ -1,7 +1,7 @@
 import pytest
 
-from nobbomb.families import FAMILIES, Family, gemini_model_key
-from nobbomb.pricing import Sku, Tier, max_cost
+from defuse.families import FAMILIES, Family, gemini_model_key
+from defuse.pricing import Sku, Tier, max_cost
 
 TIB = 2**40
 BY_NAME = {f.name: f for f in FAMILIES}

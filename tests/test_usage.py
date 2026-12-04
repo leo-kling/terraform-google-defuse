@@ -2,8 +2,8 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
-from nobbomb.families import FAMILIES
-from nobbomb.usage import UsageReader, billing_month_start
+from defuse.families import FAMILIES
+from defuse.usage import UsageReader, billing_month_start
 
 
 def test_billing_month_follows_pacific_time() -> None:

@@ -4,13 +4,13 @@ from typing import Any
 
 import pytest
 
-from nobbomb.budget import InvalidNotificationError, parse
-from nobbomb.config import Action, Settings
+from defuse.budget import InvalidNotificationError, parse
+from defuse.config import Action, Settings
 
 ENV = {
-    "NOBBOMB_PROJECT_ID": "my-project",
-    "NOBBOMB_MONTHLY_BUDGET": "50",
-    "NOBBOMB_CURRENCY": "eur",
+    "DEFUSE_PROJECT_ID": "my-project",
+    "DEFUSE_MONTHLY_BUDGET": "50",
+    "DEFUSE_CURRENCY": "eur",
 }
 
 
@@ -21,12 +21,12 @@ def test_settings_defaults() -> None:
     assert settings.currency == "EUR"
     assert settings.anti_burst_monthly_limit == 50
     assert settings.anti_burst_rolling_limit is None
-    assert settings.firestore_database == "nobbomb"
+    assert settings.firestore_database == "defuse"
 
 
 def test_settings_threshold() -> None:
     settings = Settings.from_env(
-        {**ENV, "NOBBOMB_ANTI_BURST_MONTHLY_PERCENT": "80", "NOBBOMB_ACTION": "none"}
+        {**ENV, "DEFUSE_ANTI_BURST_MONTHLY_PERCENT": "80", "DEFUSE_ACTION": "none"}
     )
     assert settings.anti_burst_monthly_limit == 40
     assert settings.action is Action.NONE
@@ -36,9 +36,9 @@ def test_settings_rolling_window_only() -> None:
     settings = Settings.from_env(
         {
             **ENV,
-            "NOBBOMB_ANTI_BURST_MONTHLY_PERCENT": "off",
-            "NOBBOMB_ANTI_BURST_ROLLING_LIMIT": "5",
-            "NOBBOMB_ANTI_BURST_ROLLING_HOURS": "48",
+            "DEFUSE_ANTI_BURST_MONTHLY_PERCENT": "off",
+            "DEFUSE_ANTI_BURST_ROLLING_LIMIT": "5",
+            "DEFUSE_ANTI_BURST_ROLLING_HOURS": "48",
         }
     )
     assert settings.anti_burst_monthly_limit is None
@@ -49,10 +49,10 @@ def test_settings_rolling_window_only() -> None:
 @pytest.mark.parametrize(
     ("override", "message"),
     [
-        ({"NOBBOMB_PROJECT_ID": ""}, "NOBBOMB_PROJECT_ID"),
-        ({"NOBBOMB_MONTHLY_BUDGET": "abc"}, "must be a number"),
-        ({"NOBBOMB_MONTHLY_BUDGET": "0"}, "must be > 0"),
-        ({"NOBBOMB_ACTION": "EXPLODE"}, "must be one of"),
+        ({"DEFUSE_PROJECT_ID": ""}, "DEFUSE_PROJECT_ID"),
+        ({"DEFUSE_MONTHLY_BUDGET": "abc"}, "must be a number"),
+        ({"DEFUSE_MONTHLY_BUDGET": "0"}, "must be > 0"),
+        ({"DEFUSE_ACTION": "EXPLODE"}, "must be one of"),
     ],
 )
 def test_settings_rejects_bad_values(override: dict[str, str], message: str) -> None:
@@ -61,8 +61,8 @@ def test_settings_rejects_bad_values(override: dict[str, str], message: str) -> 
 
 
 def test_settings_requires_budget() -> None:
-    env = {k: v for k, v in ENV.items() if k != "NOBBOMB_MONTHLY_BUDGET"}
-    with pytest.raises(ValueError, match="missing environment variable NOBBOMB_MONTHLY_BUDGET"):
+    env = {k: v for k, v in ENV.items() if k != "DEFUSE_MONTHLY_BUDGET"}
+    with pytest.raises(ValueError, match="missing environment variable DEFUSE_MONTHLY_BUDGET"):
         Settings.from_env(env)
 
 
@@ -74,7 +74,7 @@ def test_parse_notification() -> None:
     notification = parse(
         encode(
             {
-                "budgetDisplayName": "nobbomb-my-project",
+                "budgetDisplayName": "defuse-my-project",
                 "costAmount": 50.01,
                 "budgetAmount": 50,
                 "currencyCode": "EUR",

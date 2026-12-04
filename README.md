@@ -1,15 +1,17 @@
-# NoBBomb
+# Defuse
 
-![version](https://img.shields.io/badge/version-2.0-f7f57c)
+![version](https://img.shields.io/badge/version-1.0-f7f57c)
 ![python](https://img.shields.io/badge/python-3.14-00c914)
 ![opentofu](https://img.shields.io/badge/opentofu-1.10%2B-00c914)
 ![license](https://img.shields.io/badge/license-MIT-00c914)
 [![Discord](https://img.shields.io/discord/1444015032252895275)](https://discord.gg/SgXCAQpTxy)
 
-*No Billing Bomb*: a kill switch for Google Cloud projects. When spend reaches your budget, NoBBomb cuts billing (or shuts the project down) on its own.
+Defuse surprise Google Cloud bills before they explode: a kill switch for Google Cloud projects. When spend reaches your budget, Defuse cuts billing (or shuts the project down) on its own.
+
+*Unofficial, not affiliated with or endorsed by Google.*
 
 > [!NOTE]
-> **Rewritten with AI.** Version 2 was rebuilt from scratch with an AI coding assistant (Claude Code). I steered and reviewed every change, but I'll be straightforward: on this project, the AI writes better code than I do. That is why it did the rewrite. Judge the code on its merits: it is all here, tested and readable. The AI did not replace the slow part, though: about a hundred hours spent working out how GCP billing actually behaves (delays, SKUs, metrics). The code is built on that groundwork.
+> **Rewritten with AI.** Defuse 1.0 (formerly NoBBomb) was rebuilt from scratch with an AI coding assistant (Claude Code). I steered and reviewed every change, but I'll be straightforward: on this project, the AI writes better code than I do. That is why it did the rewrite. Judge the code on its merits: it is all here, tested and readable. The AI did not replace the slow part, though: about a hundred hours spent working out how GCP billing actually behaves (delays, SKUs, metrics). The code is built on that groundwork.
 
 ## Why
 
@@ -17,7 +19,7 @@ GCP budgets **do not cap spend**. Google says so itself, and billing data can la
 
 > The budget doesn't automatically set a hard cap on spending. ([docs](https://cloud.google.com/billing/docs/how-to/budgets#budget-amount))
 
-A runaway loop on Firestore or Gemini can cost hundreds before the first budget e-mail. NoBBomb is meant for side projects, students, sandboxes and small businesses, where a surprise bill hurts more than downtime.
+A runaway loop on Firestore or Gemini can cost hundreds before the first budget e-mail. Defuse is meant for side projects, students, sandboxes and small businesses, where a surprise bill hurts more than downtime.
 
 ![Billing lag times](docs/billing_lag_times.png)
 
@@ -57,13 +59,13 @@ cp deploy/terraform.tfvars.example deploy/terraform.tfvars   # set project, budg
 mise run deploy
 ```
 
-Remove it with `mise run destroy`. It leaves the `gcf-artifacts` repository and the `gcf-v2-sources-*` bucket, which Google creates for all Cloud Functions of the project: delete them by hand if NoBBomb was your only function.
+Remove it with `mise run destroy`. It leaves the `gcf-artifacts` repository and the `gcf-v2-sources-*` bucket, which Google creates for all Cloud Functions of the project: delete them by hand if Defuse was your only function.
 
 **Already using OpenTofu/Terraform?** Use the module directly. Your `google` provider needs `user_project_override = true` and `billing_project` set, because the Budgets API requires a quota project.
 
 ```hcl
-module "nobbomb" {
-  source         = "git::https://github.com/leo-kling/NoBBomb.git//tofu?ref=v2.0.0"
+module "defuse" {
+  source         = "git::https://github.com/leo-kling/gcp-defuse.git//tofu?ref=v1.0.0"
   project_id     = "my-project"
   monthly_budget = 50
   alert_emails   = ["me@example.com"]
@@ -73,8 +75,8 @@ module "nobbomb" {
 **Several projects?** Use one module instance per project. Each one gets its own budget, anti-burst and kill switch:
 
 ```hcl
-module "nobbomb" {
-  source         = "git::https://github.com/leo-kling/NoBBomb.git//tofu?ref=v2.0.0"
+module "defuse" {
+  source         = "git::https://github.com/leo-kling/gcp-defuse.git//tofu?ref=v1.0.0"
   for_each       = { "project-a" = 50, "project-b" = 20 }
   project_id     = each.key
   monthly_budget = each.value
@@ -82,7 +84,7 @@ module "nobbomb" {
 }
 ```
 
-**Upgrading from v1?** Run `mise destroy` from your v1 checkout first: v2 reuses the `nobbomb-kill-switch` name.
+**Upgrading from NoBBomb (0.1)?** Run `mise destroy` from your NoBBomb checkout first, otherwise both versions would act on the project. Why the new name? As a French speaker, I had no idea that "NoBBomb" reads as "nob bomb", a rather unfortunate pun in English. 💀 See the [changelog](CHANGELOG.md).
 
 ## Configuration
 
@@ -93,7 +95,7 @@ Main module variables (all of them are in [`tofu/variables.tf`](tofu/variables.t
 | `project_id` | *required* | Project to protect |
 | `monthly_budget` | *required* | In the billing account currency |
 | `action` | `DISABLE_BILLING` | `DISABLE_BILLING`, `SHUTDOWN` or `NONE` |
-| `alert_emails` | *required* | 1 to 5 addresses for NoBBomb alerts and budget e-mails |
+| `alert_emails` | *required* | 1 to 5 addresses for Defuse alerts and budget e-mails |
 | `anti_burst_enabled` | `true` | `false` keeps only the budget notifications |
 | `anti_burst_monthly_percent` | `100` | Trigger when the month-to-date estimate reaches this % of the budget (`null` = off) |
 | `anti_burst_rolling_limit` | `null` (off) | Also trigger when the estimate over the last `anti_burst_rolling_hours` reaches this amount |
@@ -110,19 +112,19 @@ The anti-burst guard estimates cost from usage metrics multiplied by live catalo
 - **BigQuery**: on-demand query bytes, priced per location
 - **Gemini on Vertex AI**: input and output tokens, for every model. New models are priced automatically.
 
-Nothing is hard-coded per SKU. Each service is described once by a rule in [`families.py`](src/nobbomb/families.py), and SKUs and prices are re-read from the Cloud Billing Catalog every 6 hours. When several SKUs could apply (regions, Gemini variants), the **most expensive** one is used, at its highest price tier. Free tiers and credits are ignored. The estimate is meant to err high (see [Limits](#limits) for the exceptions).
+Nothing is hard-coded per SKU. Each service is described once by a rule in [`families.py`](src/defuse/families.py), and SKUs and prices are re-read from the Cloud Billing Catalog every 6 hours. When several SKUs could apply (regions, Gemini variants), the **most expensive** one is used, at its highest price tier. Free tiers and credits are ignored. The estimate is meant to err high (see [Limits](#limits) for the exceptions).
 
 You get an e-mail when:
 - the kill switch acts;
 - a watched SKU changes price;
 - some usage cannot be priced (for example a model with no SKU yet), because that usage is then **not** counted;
-- NoBBomb itself fails, or stops running: no budget notification for a day, or no anti-burst run for an hour.
+- Defuse itself fails, or stops running: no budget notification for a day, or no anti-burst run for an hour.
 
 ## Native spend caps
 
-Since October 2026, Google Cloud offers [spend cap budgets](https://cloud.google.com/billing/docs/how-to/budgets-spend-caps): they pause one service in one project once its estimated spend reaches a limit. Only Gemini API, Vertex AI, Cloud Run and Cloud Run functions are covered so far. Use them alongside NoBBomb, especially for the **Gemini API (AI Studio)**, which the anti-burst guard does not watch: they stop the faulty service only, while NoBBomb covers the other services and stops the whole project as a last resort.
+Since October 2026, Google Cloud offers [spend cap budgets](https://cloud.google.com/billing/docs/how-to/budgets-spend-caps): they pause one service in one project once its estimated spend reaches a limit. Only Gemini API, Vertex AI, Cloud Run and Cloud Run functions are covered so far. Use them alongside Defuse, especially for the **Gemini API (AI Studio)**, which the anti-burst guard does not watch: they stop the faulty service only, while Defuse covers the other services and stops the whole project as a last resort.
 
-NoBBomb will create them for you once the Terraform/OpenTofu `google` provider supports them. That support is [in progress](https://github.com/hashicorp/terraform-provider-google/issues/28575). Until then, set them up in the console (Billing > Budgets & alerts).
+Defuse will create them for you once the Terraform/OpenTofu `google` provider supports them. That support is [in progress](https://github.com/hashicorp/terraform-provider-google/issues/28575). Until then, set them up in the console (Billing > Budgets & alerts).
 
 ## Cost
 
@@ -136,23 +138,23 @@ Usually nothing, or a few cents a month: two small functions, one scheduler job,
 - **Upper bound.** If you legitimately run expensive variants (long-context Gemini, costly regions), the guard fires early. Raise `anti_burst_monthly_percent` or `anti_burst_rolling_limit` if needed.
 - **Can err low.** Gemini is priced at standard text rates: images, audio, video and opt-in Priority requests cost more. Usage with no matching SKU is alerted but not counted.
 - **Cutting billing is not free of side effects.** Usage until then is still billed, Google warns that some resources may be deleted for good, and a project with committed use discounts cannot be unlinked at all.
-- **Not tamper-proof.** NoBBomb only acts on notifications from its own budget, but anyone who can edit the project (Editor, Owner) can change or remove it. It protects you against runaway spend, not against your own admins.
-- With `SHUTDOWN`, NoBBomb's own alert may not get out: the alerting is shut down along with the project. Billing admins still receive the budget e-mails.
+- **Not tamper-proof.** Defuse only acts on notifications from its own budget, but anyone who can edit the project (Editor, Owner) can change or remove it. It protects you against runaway spend, not against your own admins.
+- With `SHUTDOWN`, Defuse's own alert may not get out: the alerting is shut down along with the project. Billing admins still receive the budget e-mails.
 
 ## After the kill switch fired
 
 1. Find and fix the cause. The alert e-mail points to the logs.
-2. In `terraform.tfvars`, raise `monthly_budget` (or the anti-burst limits) above what was already spent. Otherwise NoBBomb cuts billing again within minutes.
+2. In `terraform.tfvars`, raise `monthly_budget` (or the anti-burst limits) above what was already spent. Otherwise Defuse cuts billing again within minutes.
 3. With `SHUTDOWN`, first restore the project from [pending deletion](https://console.cloud.google.com/cloud-resource-manager?pendingDeletion=true).
 4. Re-link billing, pause the check right away (it still runs with the old limits), then deploy the new ones, which also resumes the check:
    ```bash
    gcloud billing projects link PROJECT --billing-account=ACCOUNT
-   gcloud scheduler jobs pause nobbomb-anti-burst --project=PROJECT --location=REGION
+   gcloud scheduler jobs pause defuse-anti-burst --project=PROJECT --location=REGION
    mise run deploy
    ```
-   While billing is unlinked, NoBBomb is stopped too (Cloud Run and Cloud Scheduler need billing), and `mise run deploy` refuses to run.
+   While billing is unlinked, Defuse is stopped too (Cloud Run and Cloud Scheduler need billing), and `mise run deploy` refuses to run.
 
-To remove NoBBomb instead while billing is unlinked, set `billing_account` in `terraform.tfvars` before `mise run destroy`.
+To remove Defuse instead while billing is unlinked, set `billing_account` in `terraform.tfvars` before `mise run destroy`.
 
 ## Contributing
 
@@ -164,4 +166,4 @@ Read [So you got a huge GCP bill by accident, eh?](https://www.reddit.com/r/goog
 
 ## Disclaimer
 
-GCP billing is complex and changes often. NoBBomb reduces the risk of a surprise bill but cannot rule it out. **Use it at your own risk.** MIT licensed.
+GCP billing is complex and changes often. Defuse reduces the risk of a surprise bill but cannot rule it out. **Use it at your own risk.** MIT licensed.

@@ -10,7 +10,7 @@ monthly_budget = 50
 # SHUTDOWN deletes the project (recoverable for 30 days), NONE only alerts.
 action = "DISABLE_BILLING"
 
-# Who gets NoBBomb alerts (1 to 5, required). Billing admins also get budget e-mails.
+# Who gets Defuse alerts (1 to 5, required). Billing admins also get budget e-mails.
 alert_emails = ["me@example.com"]
 
 # region = "us-central1"

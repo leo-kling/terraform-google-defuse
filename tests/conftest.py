@@ -9,8 +9,8 @@ from typing import Any
 import pytest
 from google.cloud import billing_v1
 
-from nobbomb import log
-from nobbomb.pricing import Sku
+from defuse import log
+from defuse.pricing import Sku
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -39,7 +39,7 @@ class Logs:
 
     @property
     def alerts(self) -> list[dict[str, Any]]:
-        return [e for e in self.entries if e.get("nobbomb_alert")]
+        return [e for e in self.entries if e.get("defuse_alert")]
 
     @property
     def errors(self) -> list[dict[str, Any]]:

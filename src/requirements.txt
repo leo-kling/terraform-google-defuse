@@ -230,7 +230,7 @@ flask==3.1.3 \
 functions-framework==3.10.2 \
     --hash=sha256:a92f72fc35ead71753090787181ab96a869e609baab0ac3f1ef3a0fddfd20d48 \
     --hash=sha256:f091017aff17acb21033f3934d74aff2531a32d3aa1d15d1eb41e57570f60c9a
-    # via nobbomb
+    # via defuse
 google-api-core==2.45.0 \
     --hash=sha256:9dd9d05baaa141d95a09eb99b30922fd8de5e43c2a9531cf4b501d1201339188 \
     --hash=sha256:d965b90fc29e1f8cd84a6e4af2154fd008dd6d74b5fd322e02c6b858cfcac355
@@ -253,7 +253,7 @@ google-auth==2.63.3 \
 google-cloud-billing==1.21.0 \
     --hash=sha256:428386a338efaa540000a2fcdad94550749c3a7f544365a2a143e1d01a6aca16 \
     --hash=sha256:735a5dff7d95f700abdea5248b625af5a4991311da7298087395071f0db2427e
-    # via nobbomb
+    # via defuse
 google-cloud-core==2.8.0 \
     --hash=sha256:365f8e4518ae81c8101b8dea5fc1c32a960badedb8b511f19db2843cbbd285d2 \
     --hash=sha256:e235b0952f7ffe7b9c71a4cf96b506d9cfb557e22557c412f0df9b7068b5d007
@@ -261,15 +261,15 @@ google-cloud-core==2.8.0 \
 google-cloud-firestore==2.34.2 \
     --hash=sha256:22cea1fe9fbc772ab6d329be97f37e1873de9fe0dbde37732c172ca114c6e1b1 \
     --hash=sha256:d3e0f9a17fab7265b6f3964c58a6862205b0ccfeed297495e260eff0121b4ded
-    # via nobbomb
+    # via defuse
 google-cloud-monitoring==2.32.0 \
     --hash=sha256:507501ce1c39161c071754f7ed14cd527788b4ea44a1d052bd815c115a70ea48 \
     --hash=sha256:b6c026a5780330aa26c6151279194daa241369b324c96fd6c52c703137bc6b5b
-    # via nobbomb
+    # via defuse
 google-cloud-resource-manager==1.19.0 \
     --hash=sha256:68e5d28ed9091ab1adf04a77876b09d553e97a440fba78163f6ce2b5fe5f2558 \
     --hash=sha256:74f94950288ff3d04082b4bd514af0632c74b507601e68d0399f35ae2cc8cc2e
-    # via nobbomb
+    # via defuse
 googleapis-common-protos==1.76.0 \
     --hash=sha256:59e13344a9f3651aa201a03e2bee815a3bf43a4baf1f9ff8a9b62a840ce25fac \
     --hash=sha256:71db0e44a1d4c2dd024ebad44ca67129cc1e2892e4861df466764749d5ef8642

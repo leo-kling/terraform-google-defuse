@@ -1,6 +1,6 @@
 """Structured JSON logs that Cloud Logging parses natively.
 
-`alert()` marks a log line with `nobbomb_alert=true`: the OpenTofu module turns
+`alert()` marks a log line with `defuse_alert=true`: the OpenTofu module turns
 those lines (and anything at ERROR or above) into e-mail notifications.
 """
 
@@ -10,7 +10,7 @@ import os
 import sys
 from typing import Any
 
-_logger = logging.getLogger("nobbomb")
+_logger = logging.getLogger("defuse")
 
 
 class _JsonFormatter(logging.Formatter):
@@ -20,7 +20,7 @@ class _JsonFormatter(logging.Formatter):
         entry: dict[str, Any] = {
             "severity": record.levelname,
             "message": record.getMessage(),
-            "app": "nobbomb",
+            "app": "defuse",
         }
         entry.update(getattr(record, "fields", {}))
         if record.exc_info:
@@ -61,4 +61,4 @@ def error(message: str, exc_info: bool = False, **fields: Any) -> None:
 
 def alert(message: str, *, critical: bool = False, **fields: Any) -> None:
     """Log a line that is e-mailed to the configured recipients."""
-    _log(logging.CRITICAL if critical else logging.WARNING, message, nobbomb_alert=True, **fields)
+    _log(logging.CRITICAL if critical else logging.WARNING, message, defuse_alert=True, **fields)

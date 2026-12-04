@@ -8,20 +8,20 @@ locals {
   # routine error must never swallow the e-mail saying the kill switch acted.
   alert_policies = {
     kill_switch = {
-      name     = "NoBBomb kill switch"
+      name     = "Defuse kill switch"
       severity = "CRITICAL"
       period   = "300s"
-      filter   = "${local.functions_logs} AND jsonPayload.nobbomb_alert=true AND severity=CRITICAL"
+      filter   = "${local.functions_logs} AND jsonPayload.defuse_alert=true AND severity=CRITICAL"
     }
     alerts = {
-      name     = "NoBBomb alert"
+      name     = "Defuse alert"
       severity = "WARNING"
       period   = "3600s"
-      # NoBBomb alerts and errors, plus scheduler failures: if the anti-burst
+      # Defuse alerts and errors, plus scheduler failures: if the anti-burst
       # function rejects or fails the call, only the scheduler logs it.
       filter = join(" OR ", [
         # Everything except what the kill_switch policy already sends.
-        "(${local.functions_logs} AND (jsonPayload.nobbomb_alert=true OR severity>=ERROR) AND NOT (jsonPayload.nobbomb_alert=true AND severity=CRITICAL))",
+        "(${local.functions_logs} AND (jsonPayload.defuse_alert=true OR severity>=ERROR) AND NOT (jsonPayload.defuse_alert=true AND severity=CRITICAL))",
         "(resource.type=\"cloud_scheduler_job\" AND resource.labels.job_id=\"${local.anti_burst_name}\" AND severity>=ERROR)",
       ])
     }
@@ -32,7 +32,7 @@ resource "google_monitoring_notification_channel" "email" {
   for_each = toset(var.alert_emails)
 
   project      = var.project_id
-  display_name = "NoBBomb - ${each.value}"
+  display_name = "Defuse - ${each.value}"
   type         = "email"
   labels = {
     email_address = each.value
@@ -45,8 +45,8 @@ resource "google_monitoring_notification_channel" "email" {
   depends_on = [google_project_service.this]
 }
 
-# NoBBomb reports through structured logs; this policy turns them into e-mails.
-resource "google_monitoring_alert_policy" "nobbomb" {
+# Defuse reports through structured logs; this policy turns them into e-mails.
+resource "google_monitoring_alert_policy" "defuse" {
   for_each = local.alert_policies
 
   project               = var.project_id
@@ -77,12 +77,12 @@ resource "google_monitoring_alert_policy" "nobbomb" {
 
   documentation {
     mime_type = "text/markdown"
-    subject   = "[NoBBomb] Alert on project ${var.project_id}"
+    subject   = "[Defuse] Alert on project ${var.project_id}"
     content   = <<-EOT
-      NoBBomb emitted an alert or an error on project **${var.project_id}** (function: `$${log.extracted_label.function}`).
+      Defuse emitted an alert or an error on project **${var.project_id}** (function: `$${log.extracted_label.function}`).
 
       What to check:
-      1. Open Logs Explorer with the filter of this policy and read `jsonPayload.message` of the matching entries: it says what NoBBomb saw (cost, budget, estimate) and what it did.
+      1. Open Logs Explorer with the filter of this policy and read `jsonPayload.message` of the matching entries: it says what Defuse saw (cost, budget, estimate) and what it did.
       2. If the kill switch ran with action `${var.action}`, check the project's billing status (Billing > Account management) before re-enabling anything.
       3. If the entry is an error (severity ERROR or higher), the kill switch may NOT have run: check the function logs and the project's spend immediately, and act manually if needed.
     EOT
@@ -99,7 +99,7 @@ locals {
   silence_policies = merge(
     {
       kill_switch = {
-        name    = "NoBBomb budget notifications stopped"
+        name    = "Defuse budget notifications stopped"
         service = local.kill_switch_name
         # Google sends budget notifications several times a day, even with
         # no spend. 23.5 hours is the longest absence Monitoring supports.
@@ -109,7 +109,7 @@ locals {
     },
     var.anti_burst_enabled ? {
       anti_burst = {
-        name     = "NoBBomb anti-burst stopped"
+        name     = "Defuse anti-burst stopped"
         service  = local.anti_burst_name
         duration = "3600s"
         what     = "The anti-burst function was not called for an hour. Check the Cloud Scheduler job `${local.anti_burst_name}` (paused, deleted or failing to authenticate)."
@@ -145,7 +145,7 @@ resource "google_monitoring_alert_policy" "silence" {
 
   documentation {
     mime_type = "text/markdown"
-    subject   = "[NoBBomb] Not running on project ${var.project_id}"
+    subject   = "[Defuse] Not running on project ${var.project_id}"
     content   = <<-EOT
       ${each.value.what}
 

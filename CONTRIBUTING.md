@@ -16,7 +16,7 @@ Tests never call Google Cloud: clients are replaced with fakes, and catalog rule
 
 ```
 src/main.py              entry points of the two Cloud Run functions
-src/nobbomb/             kill switch, anti-burst, pricing, Firestore state
+src/defuse/             kill switch, anti-burst, pricing, Firestore state
 tofu/                    the OpenTofu module (everything that gets deployed)
 deploy/                  minimal config calling the module (`mise run deploy`)
 tests/
@@ -24,7 +24,7 @@ tests/
 
 ## Watching a new service
 
-Add a `Family` to [`src/nobbomb/families.py`](src/nobbomb/families.py):
+Add a `Family` to [`src/defuse/families.py`](src/defuse/families.py):
 
 1. **`service_id`**: the service in the [SKU catalog](https://cloud.google.com/skus).
 2. **`matches`**: which SKU descriptions belong to the family. Keep it strict: discounted modes (batch, committed use...) must not match.

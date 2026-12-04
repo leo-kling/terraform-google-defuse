@@ -5,12 +5,12 @@ from typing import Any
 
 import functions_framework
 
-from nobbomb import budget, log
-from nobbomb.anti_burst import AntiBurst
-from nobbomb.config import Settings
-from nobbomb.kill_switch import KillSwitch
-from nobbomb.state import FirestoreStore, State
-from nobbomb.usage import UsageReader, billing_month_start
+from defuse import budget, log
+from defuse.anti_burst import AntiBurst
+from defuse.config import Settings
+from defuse.kill_switch import KillSwitch
+from defuse.state import FirestoreStore, State
+from defuse.usage import UsageReader, billing_month_start
 
 log.setup()
 

@@ -9,8 +9,8 @@ from typing import TYPE_CHECKING
 
 from google.api_core import exceptions
 
-from nobbomb import log
-from nobbomb.config import Action
+from defuse import log
+from defuse.config import Action
 
 if TYPE_CHECKING:
     from google.cloud.billing_v1 import CloudBillingClient

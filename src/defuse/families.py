@@ -6,14 +6,14 @@ the other. Everything else (SKU ids, prices, new models, regions) is resolved
 automatically from the catalog on every refresh.
 
 When several SKUs could apply to the same usage (regions, Gemini variants...),
-NoBBomb prices it with the most expensive one: estimates are an upper bound.
+Defuse prices it with the most expensive one: estimates are an upper bound.
 """
 
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
-from nobbomb.pricing import Sku
+from defuse.pricing import Sku
 
 Labels = Mapping[str, str]
 

@@ -13,7 +13,7 @@ terraform {
   #
   # backend "gcs" {
   #   bucket = "my-tofu-state-bucket"
-  #   prefix = "nobbomb"
+  #   prefix = "defuse"
   # }
 }
 
@@ -27,7 +27,7 @@ provider "google" {
   billing_project       = var.project_id
 }
 
-module "nobbomb" {
+module "defuse" {
   source = "../tofu"
 
   project_id         = var.project_id

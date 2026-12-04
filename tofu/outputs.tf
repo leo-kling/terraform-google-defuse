@@ -49,6 +49,6 @@ output "pubsub_topic_id" {
 }
 
 output "firestore_database" {
-  description = "Name of the Firestore database holding NoBBomb state."
+  description = "Name of the Firestore database holding Defuse state."
   value       = google_firestore_database.state.name
 }

@@ -24,7 +24,7 @@ class Settings:
     anti_burst_monthly_percent: float | None = 100.0
     anti_burst_rolling_limit: float | None = None
     anti_burst_rolling_hours: float = 24.0
-    firestore_database: str = "nobbomb"
+    firestore_database: str = "defuse"
     catalog_refresh_hours: float = 6.0
     budget_id: str = ""  # only notifications from this budget are trusted
 
@@ -64,24 +64,22 @@ class Settings:
                 return default
             return None if env[name].strip().lower() in {"", "off"} else number(name)
 
-        action_raw = env.get("NOBBOMB_ACTION", Action.DISABLE_BILLING).strip().upper()
+        action_raw = env.get("DEFUSE_ACTION", Action.DISABLE_BILLING).strip().upper()
         try:
             action = Action(action_raw)
         except ValueError as err:
             allowed = ", ".join(a.value for a in Action)
-            raise ValueError(
-                f"NOBBOMB_ACTION must be one of {allowed}, got {action_raw!r}"
-            ) from err
+            raise ValueError(f"DEFUSE_ACTION must be one of {allowed}, got {action_raw!r}") from err
 
         return cls(
-            project_id=required("NOBBOMB_PROJECT_ID"),
+            project_id=required("DEFUSE_PROJECT_ID"),
             action=action,
-            monthly_budget=number("NOBBOMB_MONTHLY_BUDGET"),
-            currency=required("NOBBOMB_CURRENCY").upper(),
-            anti_burst_monthly_percent=optional("NOBBOMB_ANTI_BURST_MONTHLY_PERCENT", 100.0),
-            anti_burst_rolling_limit=optional("NOBBOMB_ANTI_BURST_ROLLING_LIMIT", None),
-            anti_burst_rolling_hours=number("NOBBOMB_ANTI_BURST_ROLLING_HOURS", 24.0),
-            firestore_database=env.get("NOBBOMB_FIRESTORE_DATABASE", "").strip() or "nobbomb",
-            catalog_refresh_hours=number("NOBBOMB_CATALOG_REFRESH_HOURS", 6.0),
-            budget_id=env.get("NOBBOMB_BUDGET_ID", "").strip(),
+            monthly_budget=number("DEFUSE_MONTHLY_BUDGET"),
+            currency=required("DEFUSE_CURRENCY").upper(),
+            anti_burst_monthly_percent=optional("DEFUSE_ANTI_BURST_MONTHLY_PERCENT", 100.0),
+            anti_burst_rolling_limit=optional("DEFUSE_ANTI_BURST_ROLLING_LIMIT", None),
+            anti_burst_rolling_hours=number("DEFUSE_ANTI_BURST_ROLLING_HOURS", 24.0),
+            firestore_database=env.get("DEFUSE_FIRESTORE_DATABASE", "").strip() or "defuse",
+            catalog_refresh_hours=number("DEFUSE_CATALOG_REFRESH_HOURS", 6.0),
+            budget_id=env.get("DEFUSE_BUDGET_ID", "").strip(),
         )

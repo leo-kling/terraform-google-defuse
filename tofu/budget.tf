@@ -1,6 +1,6 @@
 resource "google_pubsub_topic" "budget" {
   project = var.project_id
-  name    = "nobbomb-budget-alerts"
+  name    = "defuse-budget-alerts"
   labels  = local.labels
 
   depends_on = [google_project_service.this]
@@ -8,7 +8,7 @@ resource "google_pubsub_topic" "budget" {
 
 resource "google_billing_budget" "this" {
   billing_account = data.google_billing_account.this.id
-  display_name    = "nobbomb-${var.project_id}"
+  display_name    = "defuse-${var.project_id}"
 
   budget_filter {
     # The API only accepts project numbers here.
@@ -19,7 +19,7 @@ resource "google_billing_budget" "this" {
   amount {
     specified_amount {
       # No currency_code: the budget must use the billing account currency,
-      # which is also what NOBBOMB_CURRENCY is set to.
+      # which is also what DEFUSE_CURRENCY is set to.
       units = tostring(floor(local.budget_cents / 100))
       nanos = (local.budget_cents % 100) * 10000000
     }

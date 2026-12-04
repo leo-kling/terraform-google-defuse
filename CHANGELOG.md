@@ -1,0 +1,80 @@
+# Changelog
+
+All notable changes to this project are documented here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [1.0.0] - Unreleased
+
+A rewrite from scratch, and a new name.
+
+### Renamed
+- **NoBBomb is now Defuse** (repository `gcp-defuse`). As a French speaker, I had no idea that "NoBBomb" reads as "nob bomb" in English, which is a rather unfortunate pun. 💀 The idea stays the same: defuse the billing bomb.
+
+### Changed
+- **Rewritten with an AI coding assistant** (Claude Code), with every change steered and reviewed. The billing reverse-engineering behind it (delays, SKUs, metrics) is the work of NoBBomb.
+- **Deployed with OpenTofu** (or Terraform), as a reusable module. `mise run deploy` replaces the bash scripts.
+- **Two Cloud Run functions** (Python 3.14) replace the FastAPI service: `kill_switch` for budget notifications, `anti_burst` every 5 minutes.
+- **Prices are fully automatic.** Each watched service is one rule (catalog service + metric). SKUs, regions and new Gemini models are resolved from the Cloud Billing Catalog every 6 hours, in the billing account currency. Estimates are an upper bound: most expensive matching SKU, highest price tier, no free tier.
+- **State in Firestore** (a dedicated `defuse` database): price snapshot, SKU change history, alert deduplication.
+- **SHUTDOWN unlinks billing first**, as Google advises, then deletes the project.
+- Least-privilege service accounts, internal-only ingress, and the kill switch only trusts notifications from its own budget.
+
+### Added
+- **Anti-burst windows:** the calendar month, a rolling window (for example "no more than 5 € in any 24 hours"), or both.
+- **E-mail alerts** when the kill switch acts, a watched price changes, some usage cannot be priced, Defuse fails, or Defuse stops running (no budget notification for a day, no anti-burst run for an hour).
+- Watched services: Firestore (reads, writes, deletes, TTL deletes), BigQuery on-demand queries per location, Gemini on Vertex AI (input and output tokens, thinking tokens included, every model).
+- Protect several projects with one module instance each (`for_each`).
+- `mise run login`: one browser login for gcloud and OpenTofu.
+- CI: lint, types, tests, `tofu validate`.
+
+### Fixed
+Bugs from NoBBomb 0.1 that the rewrite removes:
+- The kill switch ran twice per notification, and swallowed errors so Pub/Sub never retried a failed kill.
+- Month boundaries used UTC instead of the billing month (Pacific time).
+- Anyone allowed to publish on the topic could forge an overrun.
+- Notifications about last month (sent for a few days into a new month) could cut billing on the 1st.
+
+### Removed
+- The bash deployment, the FastAPI service and hard-coded price files.
+- Per-project kill targets (`KILL_TARGETS`, #8) are not carried over: use one module instance per project instead, which also gives each project its own anti-burst guard.
+
+### Verified on a real project
+Deployed end to end on a fresh project. The anti-burst guard really unlinked billing about 3 minutes after the deploy. The test also found and fixed: a missing `serviceusage` role (the budget trigger could not be created), a race between the two functions on a new project, an anti-burst window that could not be turned off again, a failed first anti-burst call (and error e-mail) right after each deploy, a scheduler setting that changed on every deploy, and recovery steps that could not work while billing is unlinked.
+
+## NoBBomb, after 0.1 (never released)
+
+Merged on `main` after 0.1. Superseded by 1.0.0.
+
+### Added
+- Route budget alerts to per-project kill targets (`KILL_TARGETS`), so one service can protect several projects. (#8, thanks @Mehdi-Leqsiouer)
+
+### Fixed
+- The kill switch no longer runs twice per budget alert, and a message without `costAmount` or `budgetAmount` is skipped instead of crashing. (#8, thanks @Mehdi-Leqsiouer)
+- Turning anti-burst off and redeploying now deletes the Cloud Scheduler job. (#7, thanks @fvclaus)
+- Scripts pass `--project` / `--billing-project` everywhere, so they work whatever the local gcloud default project. (#5, thanks @fvclaus)
+- Removed `python.venv_auto_create` from `mise.toml`, which recent mise versions reject. (#4, thanks @fvclaus)
+
+## [0.1] - 2026-02-09
+
+NoBBomb 0.1 "stable": the proof of concept reworked into a stable application.
+
+### Added
+- Budget alert path: budget → Pub/Sub → Eventarc → kill switch.
+- Three modes: `DISABLE_BILLING`, `SHUTDOWN` and `NONE`.
+- Experimental anti-burst protection from Cloud Monitoring metrics and SKU catalog prices, in the billing account currency.
+- `mise` tasks to deploy, destroy, run and test.
+- Architecture and billing lag diagrams, README and CONTRIBUTING.
+
+### Changed
+- The Cloud Run job became a FastAPI Cloud Run service.
+- The budget period is always the calendar month.
+- `deploy.sh` and `config.sh` replace the `makefile`.
+
+### Removed
+- Hard-coded price files for BigQuery, Firestore and Vertex AI.
+
+## Proof of concept - 2025-11-26
+
+A Cloud Run job started every 30 minutes, estimating the cost of a few APIs from Cloud Monitoring with hard-coded prices.
+
+[1.0.0]: https://github.com/leo-kling/gcp-defuse/compare/v0.1...v2-rewrite
+[0.1]: https://github.com/leo-kling/gcp-defuse/releases/tag/v0.1

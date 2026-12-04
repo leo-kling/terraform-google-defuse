@@ -27,11 +27,11 @@ run = [
 ]
 
 [tasks.deploy]
-description = "Deploy or update NoBBomb (reads deploy/terraform.tfvars)"
+description = "Deploy or update Defuse (reads deploy/terraform.tfvars)"
 dir = "deploy"
 run = ["tofu init -upgrade", "tofu apply"]
 
 [tasks.destroy]
-description = "Remove NoBBomb from the project"
+description = "Remove Defuse from the project"
 dir = "deploy"
 run = ["tofu init", "tofu destroy"]

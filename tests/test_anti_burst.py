@@ -5,12 +5,12 @@ from typing import Any
 
 import pytest
 
-from nobbomb.anti_burst import AntiBurst
-from nobbomb.config import Action, Settings
-from nobbomb.families import Family
-from nobbomb.pricing import Sku, Tier
-from nobbomb.state import CatalogSnapshot, State
-from nobbomb.usage import Series
+from defuse.anti_burst import AntiBurst
+from defuse.config import Action, Settings
+from defuse.families import Family
+from defuse.pricing import Sku, Tier
+from defuse.state import CatalogSnapshot, State
+from defuse.usage import Series
 from tests.conftest import Logs, MemoryStore
 
 NOW = datetime(2026, 12, 15, 12, tzinfo=UTC)

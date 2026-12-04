@@ -352,6 +352,41 @@ wheels = [
 ]
 
 [[package]]
+name = "defuse"
+version = "1.0.0"
+source = { virtual = "." }
+dependencies = [
+    { name = "functions-framework" },
+    { name = "google-cloud-billing" },
+    { name = "google-cloud-firestore" },
+    { name = "google-cloud-monitoring" },
+    { name = "google-cloud-resource-manager" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "mypy" },
+    { name = "pytest" },
+    { name = "ruff" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "functions-framework", specifier = ">=3.10.2" },
+    { name = "google-cloud-billing", specifier = ">=1.21.0" },
+    { name = "google-cloud-firestore", specifier = ">=2.34.2" },
+    { name = "google-cloud-monitoring", specifier = ">=2.32.0" },
+    { name = "google-cloud-resource-manager", specifier = ">=1.19.0" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "mypy", specifier = ">=2.4.1" },
+    { name = "pytest", specifier = ">=9.2.0" },
+    { name = "ruff", specifier = ">=0.17.6" },
+]
+
+[[package]]
 name = "deprecation"
 version = "2.1.0"
 source = { registry = "https://pypi.org/simple" }
@@ -849,41 +884,6 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/d0/6f/43edf3be2748d0e40974a5ee046a8bb4c9961a4bdd3e7d5c6dcbf32d1af6/mypy_extensions-1.2.0.tar.gz", hash = "sha256:c6e275a07f1c2fc096b62940452d0eaa3f3af7de45d704787866240a7c6d5a51", size = 6566, upload-time = "2026-11-03T16:26:33.692Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/b5/99/7b1adac7e97ce7bbda34792dc6e9b2f5cc5cffd1875883f78a818b2a2687/mypy_extensions-1.2.0-py3-none-any.whl", hash = "sha256:993e7a20aa5671eb41a7132cf555af30062da99729601601b9a8382b11cae768", size = 5114, upload-time = "2026-11-03T16:26:32.731Z" },
-]
-
-[[package]]
-name = "nobbomb"
-version = "2.0.0"
-source = { virtual = "." }
-dependencies = [
-    { name = "functions-framework" },
-    { name = "google-cloud-billing" },
-    { name = "google-cloud-firestore" },
-    { name = "google-cloud-monitoring" },
-    { name = "google-cloud-resource-manager" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "mypy" },
-    { name = "pytest" },
-    { name = "ruff" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "functions-framework", specifier = ">=3.10.2" },
-    { name = "google-cloud-billing", specifier = ">=1.21.0" },
-    { name = "google-cloud-firestore", specifier = ">=2.34.2" },
-    { name = "google-cloud-monitoring", specifier = ">=2.32.0" },
-    { name = "google-cloud-resource-manager", specifier = ">=1.19.0" },
-]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "mypy", specifier = ">=2.4.1" },
-    { name = "pytest", specifier = ">=9.2.0" },
-    { name = "ruff", specifier = ">=0.17.6" },
 ]
 
 [[package]]

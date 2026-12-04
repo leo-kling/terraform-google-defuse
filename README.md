@@ -11,7 +11,9 @@ Defuse surprise Google Cloud bills before they explode: a kill switch for Google
 *Unofficial, not affiliated with or endorsed by Google.*
 
 > [!NOTE]
-> **Rewritten with AI.** Defuse 1.0 (formerly NoBBomb) was rebuilt from scratch with an AI coding assistant (Claude Code). I steered and reviewed every change, but I'll be straightforward: on this project, the AI writes better code than I do. That is why it did the rewrite. Judge the code on its merits: it is all here, tested and readable. The AI did not replace the slow part, though: about a hundred hours spent working out how GCP billing actually behaves (delays, SKUs, metrics). The code is built on that groundwork.
+> **Rewritten with AI.** Defuse 1.0 (formerly NoBBomb) was rebuilt from scratch with an AI coding assistant (Claude Code). I steered and reviewed every change, but to be honest, on this project the AI writes better code than I do, so I let it. The slow part was never the code anyway: it was the hundred or so hours spent working out how GCP billing actually behaves (delays, SKUs, metrics), and this version stands on that work.
+>
+> If you'd rather not run AI-written code, that's completely fine, and I understand. [NoBBomb 0.1](https://github.com/leo-kling/gcp-defuse/tree/v0.1) was written by hand and stays available. It is rougher around the edges, but it is where all that billing groundwork was done.
 
 ## Why
 

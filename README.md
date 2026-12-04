@@ -29,7 +29,7 @@ flowchart LR
   S["Scheduler (every 5 min)"] --> A["anti_burst"]
   M["Cloud Monitoring usage"] --> A
   C["Billing Catalog prices"] --> A
-  A -->|"estimate ≥ budget"| K
+  A -->|"estimate ≥ limit"| K
   K --> X{{"DISABLE_BILLING / SHUTDOWN / NONE"}}
 ```
 
@@ -83,12 +83,16 @@ Main module variables (all of them are in [`tofu/variables.tf`](tofu/variables.t
 | `action` | `DISABLE_BILLING` | `DISABLE_BILLING`, `SHUTDOWN` or `NONE` |
 | `alert_emails` | *required* | 1 to 5 addresses for NoBBomb alerts and budget e-mails |
 | `anti_burst_enabled` | `true` | `false` keeps only the budget notifications |
-| `anti_burst_threshold_percent` | `100` | Trigger the anti-burst at this % of the budget |
+| `anti_burst_monthly_percent` | `100` | Trigger when the month-to-date estimate reaches this % of the budget (`null` = off) |
+| `anti_burst_rolling_limit` | `null` (off) | Also trigger when the estimate over the last `anti_burst_rolling_hours` reaches this amount |
+| `anti_burst_rolling_hours` | `24` | Length of the rolling window (1 to 744) |
 | `region` | `us-central1` | Where the functions and the Firestore database run |
+
+The anti-burst guard watches the calendar month, a rolling window (for example "no more than 5 € in any 24 hours"), or both: the first limit reached triggers the action. A rolling window catches a burst early in the month, long before the monthly budget is in sight.
 
 ## Watched services
 
-The anti-burst guard estimates month-to-date cost from usage metrics multiplied by live catalog prices, in your billing currency:
+The anti-burst guard estimates cost from usage metrics multiplied by live catalog prices, in your billing currency:
 
 - **Firestore**: reads, writes, deletes, TTL deletes
 - **BigQuery**: on-demand query bytes, priced per location
@@ -116,7 +120,7 @@ Usually nothing, or a few cents a month. The functions, the single scheduler job
 
 - **Not instant.** Metrics lag about 5 minutes and the check runs every 5 minutes, so a burst can still run for about 10 minutes.
 - **Watched services only** for the fast path. Anything else is caught by the budget notification, hours later.
-- **Upper bound.** If you legitimately run expensive variants (long-context Gemini, costly regions), the guard fires early. Raise `anti_burst_threshold_percent` if needed.
+- **Upper bound.** If you legitimately run expensive variants (long-context Gemini, costly regions), the guard fires early. Raise `anti_burst_monthly_percent` or `anti_burst_rolling_limit` if needed.
 - Gemini is priced at standard text rates. Audio and video input, and opt-in Priority requests, cost more.
 - **Not tamper-proof.** NoBBomb only acts on notifications from its own budget, but anyone who can edit the project (Editor, Owner) can change or remove it. It protects you against runaway spend, not against your own admins.
 - With `SHUTDOWN`, NoBBomb's own alert may not get out: the alerting is shut down along with the project. Billing admins still receive the budget e-mails.

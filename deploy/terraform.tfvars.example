@@ -18,5 +18,10 @@ alert_emails = ["me@example.com"]
 # Only needed if the project has no billing account linked yet.
 # billing_account = "012345-6789AB-CDEF01"
 
+# Besides the monthly budget, also cap the estimate over a rolling window,
+# e.g. no more than 5 (in your currency) over any 24 hours.
+# anti_burst_rolling_limit = 5
+# anti_burst_rolling_hours = 24
+
 # Disable the 5-minute usage-based estimate (budget notifications only).
 # anti_burst_enabled = false

@@ -104,7 +104,7 @@ resource "google_cloudfunctions2_function" "anti_burst" {
   project     = var.project_id
   location    = var.region
   name        = local.anti_burst_name
-  description = "Estimates month-to-date spend from usage metrics and triggers the kill switch early."
+  description = "Estimates spend from usage metrics and triggers the kill switch early."
   labels      = local.labels
 
   build_config {
@@ -129,6 +129,13 @@ resource "google_cloudfunctions2_function" "anti_burst" {
     available_memory      = "512M"
     timeout_seconds       = 300
     environment_variables = local.function_env
+  }
+
+  lifecycle {
+    precondition {
+      condition     = var.anti_burst_monthly_percent != null || var.anti_burst_rolling_limit != null
+      error_message = "Enable at least one anti-burst window (anti_burst_monthly_percent or anti_burst_rolling_limit), or set anti_burst_enabled = false."
+    }
   }
 
   depends_on = [time_sleep.iam_propagation]

@@ -34,6 +34,18 @@ variable "billing_account" {
   default     = null
 }
 
+variable "anti_burst_rolling_limit" {
+  description = "Also trigger when the estimate over the last anti_burst_rolling_hours reaches this amount. null = off."
+  type        = number
+  default     = null
+}
+
+variable "anti_burst_rolling_hours" {
+  description = "Length of the rolling window, in hours."
+  type        = number
+  default     = 24
+}
+
 variable "anti_burst_enabled" {
   description = "Also estimate spend every few minutes from usage metrics, to react before the (delayed) budget notifications."
   type        = bool

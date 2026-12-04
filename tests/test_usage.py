@@ -27,7 +27,7 @@ class FakeMetrics:
         return self.series
 
 
-def test_month_to_date_sums_daily_points() -> None:
+def test_between_sums_points() -> None:
     family = next(f for f in FAMILIES if f.name == "gemini_input_tokens")
     client = FakeMetrics(
         [
@@ -39,7 +39,8 @@ def test_month_to_date_sums_daily_points() -> None:
         ]
     )
     now = datetime(2026, 12, 15, 12, tzinfo=UTC)
-    [series] = UsageReader("p", client).month_to_date(family, now)
+    start = billing_month_start(now)
+    [series] = UsageReader("p", client).between(family, start, now)
     assert series.total == 150.5
     assert series.labels == {"model_user_id": "gemini-2.5-flash"}
 
@@ -47,9 +48,8 @@ def test_month_to_date_sums_daily_points() -> None:
     assert request["name"] == "projects/p"
     assert request["filter"].startswith(f'metric.type = "{family.metric}" AND ')
     assert request["aggregation"]["group_by_fields"] == ["resource.label.model_user_id"]
-    assert request["interval"]["end_time"] == now
-    # One bucket spanning exactly the billing month, so nothing spills from last month.
-    start = request["interval"]["start_time"]
+    assert request["interval"] == {"start_time": start, "end_time": now}
+    # One bucket spanning exactly the window, so nothing spills from before it.
     assert (
         request["aggregation"]["alignment_period"].total_seconds() == (now - start).total_seconds()
     )

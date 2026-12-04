@@ -19,16 +19,31 @@ def test_settings_defaults() -> None:
     assert settings.project_id == "my-project"
     assert settings.action is Action.DISABLE_BILLING
     assert settings.currency == "EUR"
-    assert settings.anti_burst_limit == 50
+    assert settings.anti_burst_monthly_limit == 50
+    assert settings.anti_burst_rolling_limit is None
     assert settings.firestore_database == "nobbomb"
 
 
 def test_settings_threshold() -> None:
     settings = Settings.from_env(
-        {**ENV, "NOBBOMB_ANTI_BURST_THRESHOLD": "80", "NOBBOMB_ACTION": "none"}
+        {**ENV, "NOBBOMB_ANTI_BURST_MONTHLY_PERCENT": "80", "NOBBOMB_ACTION": "none"}
     )
-    assert settings.anti_burst_limit == 40
+    assert settings.anti_burst_monthly_limit == 40
     assert settings.action is Action.NONE
+
+
+def test_settings_rolling_window_only() -> None:
+    settings = Settings.from_env(
+        {
+            **ENV,
+            "NOBBOMB_ANTI_BURST_MONTHLY_PERCENT": "",
+            "NOBBOMB_ANTI_BURST_ROLLING_LIMIT": "5",
+            "NOBBOMB_ANTI_BURST_ROLLING_HOURS": "48",
+        }
+    )
+    assert settings.anti_burst_monthly_limit is None
+    assert settings.anti_burst_rolling_limit == 5
+    assert settings.anti_burst_rolling_hours == 48
 
 
 @pytest.mark.parametrize(
@@ -38,6 +53,11 @@ def test_settings_threshold() -> None:
         ({"NOBBOMB_MONTHLY_BUDGET": "abc"}, "must be a number"),
         ({"NOBBOMB_MONTHLY_BUDGET": "0"}, "must be > 0"),
         ({"NOBBOMB_ACTION": "EXPLODE"}, "must be one of"),
+        ({"NOBBOMB_ANTI_BURST_MONTHLY_PERCENT": ""}, "at least one anti-burst window"),
+        (
+            {"NOBBOMB_ANTI_BURST_ROLLING_LIMIT": "5", "NOBBOMB_ANTI_BURST_ROLLING_HOURS": "1000"},
+            "1 to 744 hours",
+        ),
     ],
 )
 def test_settings_rejects_bad_values(override: dict[str, str], message: str) -> None:

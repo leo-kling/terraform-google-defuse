@@ -1,15 +1,17 @@
-"""Anti-burst guard: estimate month-to-date cost from live usage, act before billing data lags.
+"""Anti-burst guard: estimate spend from live usage, act before billing data lags.
 
 Each run:
 1. Load the resolved SKU catalog from Firestore; refresh it from the Cloud
    Billing Catalog when it is older than `catalog_refresh_hours`, and report
    price changes and new/removed SKUs.
-2. Read month-to-date usage of every family from Cloud Monitoring.
-3. Price each usage series with its most expensive matching SKU.
-4. Trigger the kill switch when the estimate reaches the configured limit.
+2. For each enabled window (billing month to date, last N hours), read the
+   usage of every family from Cloud Monitoring and price each usage series
+   with its most expensive matching SKU.
+3. Trigger the kill switch as soon as one window's estimate reaches its limit.
 """
 
 from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -19,7 +21,7 @@ from nobbomb.families import FAMILIES, Family
 from nobbomb.kill_switch import KillSwitch
 from nobbomb.pricing import Sku, max_cost
 from nobbomb.state import Catalog, CatalogSnapshot, State
-from nobbomb.usage import UsageReader, billing_month_start
+from nobbomb.usage import BILLING_TZ, UsageReader, billing_month_start
 
 SkuFetcher = Callable[[str, str], Iterable[Sku]]  # (service_id, currency) -> SKUs
 
@@ -55,6 +57,16 @@ def diff_catalogs(old: Catalog, new: Catalog) -> dict[str, list[Any]]:
     }
 
 
+@dataclass(frozen=True, slots=True)
+class Window:
+    name: str  # "monthly" or "rolling"
+    label: str  # for humans: "month to date", "last 24h"
+    start: datetime
+    limit: float
+    # With action NONE, alert once per period: "2026-12" or "2026-12-04".
+    period: str
+
+
 class AntiBurst:
     def __init__(
         self,
@@ -75,11 +87,61 @@ class AntiBurst:
 
     def run(self, now: datetime) -> dict[str, Any]:
         catalog = self._catalog(now)
+        cur = self.settings.currency
+        report: dict[str, Any] = {"currency": cur, "exceeded": False, "windows": []}
+        for window in self._windows(now):
+            total, lines = self._estimate(catalog, window, now)
+            exceeded = total >= window.limit
+            report["windows"].append(
+                {
+                    "window": window.name,
+                    "start": window.start.isoformat(),
+                    "estimated_cost": round(total, 4),
+                    "limit": window.limit,
+                    "exceeded": exceeded,
+                    "lines": lines,
+                }
+            )
+            log.info(
+                f"Anti-burst estimate ({window.label}): {total:.2f} / {window.limit:.2f} {cur}",
+                window=window.name,
+                estimated_cost=round(total, 4),
+                limit=window.limit,
+                lines=lines,
+            )
+            if exceeded:
+                report["exceeded"] = True
+                self._exceeded(window, total, now)
+                break  # the kill switch already acted (or alerted)
+        return report
+
+    def _windows(self, now: datetime) -> list[Window]:
+        s = self.settings
+        windows = []
+        if (monthly := s.anti_burst_monthly_limit) is not None:
+            start = billing_month_start(now)
+            windows.append(Window("monthly", "month to date", start, monthly, f"{start:%Y-%m}"))
+        if s.anti_burst_rolling_limit is not None:
+            hours = s.anti_burst_rolling_hours
+            windows.append(
+                Window(
+                    "rolling",
+                    f"last {hours:g}h",
+                    now - timedelta(hours=hours),
+                    s.anti_burst_rolling_limit,
+                    f"{now.astimezone(BILLING_TZ):%Y-%m-%d}",
+                )
+            )
+        return windows
+
+    def _estimate(
+        self, catalog: Catalog, window: Window, now: datetime
+    ) -> tuple[float, list[dict[str, Any]]]:
         total = 0.0
         lines: list[dict[str, Any]] = []
         for family in self.families:
             try:
-                series_list = self.usage.month_to_date(family, now)
+                series_list = self.usage.between(family, window.start, now)
             except Exception:
                 # One broken family must not blind the others.
                 log.error(f"Cannot read usage for {family.name}", exc_info=True, family=family.name)
@@ -104,30 +166,18 @@ class AntiBurst:
                         "sku_description": sku.description,
                     }
                 )
+        return total, lines
 
-        limit = self.settings.anti_burst_limit
-        report = {
-            "estimated_cost": round(total, 4),
-            "limit": limit,
-            "currency": self.settings.currency,
-            "exceeded": total >= limit,
-            "lines": lines,
-        }
-        log.info(
-            f"Anti-burst estimate: {total:.2f} / {limit:.2f} {self.settings.currency}",
-            report=report,
-        )
-        if report["exceeded"]:
-            self._exceeded(total, limit, now)
-        return report
-
-    def _exceeded(self, total: float, limit: float, now: datetime) -> None:
+    def _exceeded(self, window: Window, total: float, now: datetime) -> None:
+        cur = self.settings.currency
         reason = (
-            f"anti-burst estimate {total:.2f} {self.settings.currency} "
-            f">= limit {limit:.2f} {self.settings.currency}"
+            f"anti-burst estimate ({window.label}) {total:.2f} {cur} "
+            f">= limit {window.limit:.2f} {cur}"
         )
-        # With NONE the guard would alert every 5 minutes: once a month is enough.
-        if self.settings.action is Action.NONE and not self._first_this_month("anti_burst", now):
+        # With NONE the guard would alert every 5 minutes: once per period is enough.
+        if self.settings.action is Action.NONE and not self._first(
+            f"anti_burst:{window.name}", window.period, now
+        ):
             return
         self.kill_switch.trigger(reason)
 
@@ -135,7 +185,7 @@ class AntiBurst:
         self, family: Family, labels: dict[str, str], usage: float, now: datetime
     ) -> None:
         key = f"unpriced:{family.name}:" + ",".join(f"{k}={v}" for k, v in sorted(labels.items()))
-        if self._first_this_month(key, now):
+        if self._first(key, f"{billing_month_start(now):%Y-%m}", now):
             log.alert(
                 f"Usage NoBBomb cannot price, NOT counted in the estimate: {family.name} {labels}",
                 family=family.name,
@@ -143,10 +193,10 @@ class AntiBurst:
                 usage=usage,
             )
 
-    def _first_this_month(self, key: str, now: datetime) -> bool:
+    def _first(self, key: str, period: str, now: datetime) -> bool:
+        """True the first time `key` is seen in `period` (fails open)."""
         try:
-            # Billing months follow Pacific time, like the usage they describe.
-            return self.state.should_alert(key, now, f"{billing_month_start(now):%Y-%m}")
+            return self.state.should_alert(key, now, period)
         except Exception:
             log.error("Cannot read alert history from Firestore, alerting anyway.", exc_info=True)
             return True

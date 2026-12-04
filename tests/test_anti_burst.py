@@ -27,10 +27,12 @@ class FakeUsage:
         self.usage = usage
         self.broken = broken
 
-    def month_to_date(self, family: Family, now: datetime) -> list[Series]:
+    def between(self, family: Family, start: datetime, now: datetime) -> list[Series]:
         if family.name in self.broken:
             raise RuntimeError("monitoring down")
-        return self.usage.get(family.name, [])
+        # Usage keyed by family, or by "family@hours" for windows starting `hours` ago.
+        hours = (now - start).total_seconds() / 3600
+        return self.usage.get(f"{family.name}@{hours:g}", self.usage.get(family.name, []))
 
 
 class FakeKillSwitch:
@@ -63,8 +65,18 @@ def make(
     action: Action = Action.DISABLE_BILLING,
     families: tuple[Family, ...] = (FAMILY,),
     broken: set[str] | None = None,
+    monthly_percent: float | None = 100.0,
+    rolling_limit: float | None = None,
 ) -> tuple[AntiBurst, FakeKillSwitch, FakeCatalog]:
-    settings = Settings(project_id="p", action=action, monthly_budget=10, currency="USD")
+    settings = Settings(
+        project_id="p",
+        action=action,
+        monthly_budget=10,
+        currency="USD",
+        anti_burst_monthly_percent=monthly_percent,
+        anti_burst_rolling_limit=rolling_limit,
+        anti_burst_rolling_hours=24,
+    )
     kill_switch = FakeKillSwitch()
     catalog = FakeCatalog(
         skus if skus is not None else [sku("A", "Reads Iowa", 1e-6), sku("B", "Reads Paris", 2e-6)]
@@ -83,9 +95,11 @@ def make(
 def test_under_limit(store: MemoryStore, logs: Logs) -> None:
     guard, kill_switch, _ = make(store, {"reads": [Series({}, 1_000_000)]})
     report = guard.run(NOW)
+    [window] = report["windows"]
+    assert window["window"] == "monthly"
     # Upper bound: priced with the most expensive matching SKU (Paris).
-    assert report["estimated_cost"] == 2.0
-    assert report["lines"][0]["sku"] == "B"
+    assert window["estimated_cost"] == 2.0
+    assert window["lines"][0]["sku"] == "B"
     assert not report["exceeded"]
     assert kill_switch.reasons == []
     assert logs.alerts == []
@@ -95,7 +109,7 @@ def test_over_limit_triggers(store: MemoryStore) -> None:
     guard, kill_switch, _ = make(store, {"reads": [Series({}, 5_000_000)]})
     assert guard.run(NOW)["exceeded"]
     assert len(kill_switch.reasons) == 1
-    assert "10.00 USD >= limit 10.00 USD" in kill_switch.reasons[0]
+    assert "(month to date) 10.00 USD >= limit 10.00 USD" in kill_switch.reasons[0]
 
 
 def test_action_none_alerts_once_a_month(store: MemoryStore) -> None:
@@ -176,7 +190,7 @@ def test_broken_family_does_not_blind_the_others(store: MemoryStore, logs: Logs)
         families=(FAMILY, OTHER),
         broken={"reads"},
     )
-    assert guard.run(NOW)["estimated_cost"] == 20
+    assert guard.run(NOW)["windows"][0]["estimated_cost"] == 20
     assert kill_switch.reasons
     assert any("Cannot read usage for reads" in e["message"] for e in logs.errors)
 
@@ -210,3 +224,48 @@ def test_cache_in_another_currency_is_never_used(store: MemoryStore) -> None:
     catalog.fail = True
     with pytest.raises(RuntimeError):
         guard.run(NOW)
+
+
+def test_rolling_window_only(store: MemoryStore) -> None:
+    # 3 USD in the last 24h, 50 USD this month: only the last 24h are watched.
+    usage = {"reads@24": [Series({}, 1_500_000)], "reads": [Series({}, 25_000_000)]}
+    guard, kill_switch, _ = make(store, usage, monthly_percent=None, rolling_limit=3)
+    report = guard.run(NOW)
+    assert [w["window"] for w in report["windows"]] == ["rolling"]
+    assert report["windows"][0]["start"] == (NOW - timedelta(hours=24)).isoformat()
+    assert report["exceeded"]
+    assert "(last 24h) 3.00 USD >= limit 3.00 USD" in kill_switch.reasons[0]
+
+
+def test_both_windows_first_exceeded_wins(store: MemoryStore) -> None:
+    # Month under its 10 USD limit, but a burst of 4 USD in the last 24h.
+    usage = {"reads@24": [Series({}, 2_000_000)], "reads": [Series({}, 4_000_000)]}
+    guard, kill_switch, _ = make(store, usage, rolling_limit=3)
+    report = guard.run(NOW)
+    assert [(w["window"], w["exceeded"]) for w in report["windows"]] == [
+        ("monthly", False),
+        ("rolling", True),
+    ]
+    assert len(kill_switch.reasons) == 1
+
+
+def test_both_windows_trigger_only_once(store: MemoryStore) -> None:
+    guard, kill_switch, _ = make(store, {"reads": [Series({}, 5_000_000)]}, rolling_limit=3)
+    report = guard.run(NOW)
+    assert len(report["windows"]) == 1  # stopped after the monthly window fired
+    assert len(kill_switch.reasons) == 1
+
+
+def test_rolling_window_with_none_alerts_once_a_day(store: MemoryStore) -> None:
+    guard, kill_switch, _ = make(
+        store,
+        {"reads": [Series({}, 5_000_000)]},
+        action=Action.NONE,
+        monthly_percent=None,
+        rolling_limit=3,
+    )
+    guard.run(NOW)
+    guard.run(NOW + timedelta(hours=1))
+    assert len(kill_switch.reasons) == 1
+    guard.run(NOW + timedelta(days=1))
+    assert len(kill_switch.reasons) == 2

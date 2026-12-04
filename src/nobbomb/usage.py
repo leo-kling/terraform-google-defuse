@@ -1,4 +1,4 @@
-"""Month-to-date usage from Cloud Monitoring (about 5 minutes behind real time)."""
+"""Usage over a time window from Cloud Monitoring (about 5 minutes behind real time)."""
 
 import math
 from collections.abc import Iterable
@@ -39,11 +39,11 @@ class UsageReader:
         self.project_id = project_id
         self._client = client
 
-    def month_to_date(self, family: Family, now: datetime) -> list[Series]:
+    def between(self, family: Family, start: datetime, now: datetime) -> list[Series]:
+        """Total usage per series from `start` to `now`."""
         from google.cloud import monitoring_v3  # noqa: PLC0415 - keep cold starts light
 
         client = self._client or monitoring_v3.MetricServiceClient()
-        start = billing_month_start(now)
         metric_filter = f'metric.type = "{family.metric}"'
         if family.metric_filter:
             metric_filter += f" AND {family.metric_filter}"
@@ -54,8 +54,8 @@ class UsageReader:
                 "filter": metric_filter,
                 "interval": {"start_time": start, "end_time": now},
                 "aggregation": {
-                    # One bucket covering the whole billing month: shorter buckets
-                    # are aligned on end_time and would spill into last month.
+                    # One bucket covering the whole window: shorter buckets are
+                    # aligned on end_time and would spill before `start`.
                     "alignment_period": timedelta(
                         seconds=max(60, math.ceil((now - start).total_seconds()))
                     ),

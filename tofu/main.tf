@@ -13,12 +13,15 @@ locals {
 
   # Shared by both functions so they always see the same configuration.
   function_env = {
-    NOBBOMB_PROJECT_ID           = var.project_id
-    NOBBOMB_ACTION               = var.action
-    NOBBOMB_MONTHLY_BUDGET       = tostring(var.monthly_budget)
-    NOBBOMB_CURRENCY             = data.google_billing_account.this.currency_code
-    NOBBOMB_ANTI_BURST_THRESHOLD = tostring(var.anti_burst_threshold_percent)
-    NOBBOMB_FIRESTORE_DATABASE   = google_firestore_database.state.name
+    NOBBOMB_PROJECT_ID     = var.project_id
+    NOBBOMB_ACTION         = var.action
+    NOBBOMB_MONTHLY_BUDGET = tostring(var.monthly_budget)
+    NOBBOMB_CURRENCY       = data.google_billing_account.this.currency_code
+    # Empty string = window off.
+    NOBBOMB_ANTI_BURST_MONTHLY_PERCENT = var.anti_burst_monthly_percent == null ? "" : tostring(var.anti_burst_monthly_percent)
+    NOBBOMB_ANTI_BURST_ROLLING_LIMIT   = var.anti_burst_rolling_limit == null ? "" : tostring(var.anti_burst_rolling_limit)
+    NOBBOMB_ANTI_BURST_ROLLING_HOURS   = tostring(var.anti_burst_rolling_hours)
+    NOBBOMB_FIRESTORE_DATABASE         = google_firestore_database.state.name
     # billingAccounts/A/budgets/B -> B. The kill switch ignores messages from
     # any other budget, so publishing to the topic is not enough to trigger it.
     NOBBOMB_BUDGET_ID             = element(split("/", google_billing_budget.this.name), 3)

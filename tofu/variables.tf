@@ -85,14 +85,36 @@ variable "anti_burst_schedule" {
   }
 }
 
-variable "anti_burst_threshold_percent" {
-  description = "Percentage of monthly_budget at which the anti-burst estimate triggers the kill switch."
+variable "anti_burst_monthly_percent" {
+  description = "Monthly window: trigger when the estimate for the billing month to date reaches this % of monthly_budget. null turns this window off."
   type        = number
   default     = 100
 
   validation {
-    condition     = var.anti_burst_threshold_percent >= 1 && var.anti_burst_threshold_percent <= 1000
-    error_message = "anti_burst_threshold_percent must be between 1 and 1000."
+    condition     = var.anti_burst_monthly_percent == null ? true : var.anti_burst_monthly_percent >= 1 && var.anti_burst_monthly_percent <= 1000
+    error_message = "anti_burst_monthly_percent must be between 1 and 1000, or null."
+  }
+}
+
+variable "anti_burst_rolling_limit" {
+  description = "Rolling window: trigger when the estimate over the last anti_burst_rolling_hours reaches this amount (billing account currency). null (default) turns this window off."
+  type        = number
+  default     = null
+
+  validation {
+    condition     = var.anti_burst_rolling_limit == null ? true : var.anti_burst_rolling_limit > 0
+    error_message = "anti_burst_rolling_limit must be > 0, or null."
+  }
+}
+
+variable "anti_burst_rolling_hours" {
+  description = "Length of the rolling window, in hours (1 to 744, usage metrics are kept 6 weeks)."
+  type        = number
+  default     = 24
+
+  validation {
+    condition     = var.anti_burst_rolling_hours >= 1 && var.anti_burst_rolling_hours <= 744
+    error_message = "anti_burst_rolling_hours must be between 1 and 744."
   }
 }
 

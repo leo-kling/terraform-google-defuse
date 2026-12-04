@@ -37,4 +37,7 @@ module "nobbomb" {
   alert_emails       = var.alert_emails
   billing_account    = var.billing_account
   anti_burst_enabled = var.anti_burst_enabled
+
+  anti_burst_rolling_limit = var.anti_burst_rolling_limit
+  anti_burst_rolling_hours = var.anti_burst_rolling_hours
 }

@@ -7,7 +7,7 @@ All notable changes to this project are documented here. The format is based on 
 A rewrite from scratch, and a new name.
 
 ### Renamed
-- **NoBBomb is now Defuse** (repository `gcp-defuse`). As a French speaker, I had no idea that "NoBBomb" reads as "nob bomb" in English, which is a rather unfortunate pun. 💀 The idea stays the same: defuse the billing bomb.
+- **NoBBomb is now Defuse** (repository `gcp-defuse`). As a French speaker, I had no idea that "NoBBomb" reads as... "nob bomb" in English. Well, apparently it does, and it's kind of bad, heh. 💀 The idea stays the same: defuse the billing bomb.
 
 ### Changed
 - **Rewritten with an AI coding assistant** (Claude Code), with every change steered and reviewed. The billing reverse-engineering behind it (delays, SKUs, metrics) is the work of NoBBomb.

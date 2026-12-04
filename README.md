@@ -84,7 +84,7 @@ module "defuse" {
 }
 ```
 
-**Upgrading from NoBBomb (0.1)?** Run `mise destroy` from your NoBBomb checkout first, otherwise both versions would act on the project. Why the new name? As a French speaker, I had no idea that "NoBBomb" reads as "nob bomb", a rather unfortunate pun in English. 💀 See the [changelog](CHANGELOG.md).
+**Upgrading from NoBBomb (0.1)?** Run `mise destroy` from your NoBBomb checkout first, otherwise both versions would act on the project. Why the new name? As a French speaker, I had no idea that "NoBBomb" reads as... "nob bomb" in English. Well, apparently it does, and it's kind of bad, heh. 💀 See the [changelog](CHANGELOG.md).
 
 ## Configuration
 

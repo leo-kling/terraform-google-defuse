@@ -1,19 +1,33 @@
 [tools]
-docker-cli = "latest"
 gcloud = "latest"
+opentofu = "1.13"
 python = "3.14"
 uv = "latest"
 
+[tasks.check]
+description = "Lint, type-check and test everything (same as CI)"
+run = [
+  "uv run ruff format --check src tests",
+  "uv run ruff check src tests",
+  "uv run mypy",
+  "uv run pytest",
+  "uv export --frozen --no-dev --no-emit-project --no-header -q | diff -q - src/requirements.txt",
+  "tofu fmt -check -recursive tofu deploy",
+]
 
-[env]
-_.source = { path = "config.sh", tools = true }
-_.python.venv = { path = ".venv", create = true, uv_create_args = ["--seed"] }
+[tasks.lock]
+description = "Upgrade Python dependencies and regenerate src/requirements.txt"
+run = [
+  "uv lock --upgrade",
+  "uv export --frozen --no-dev --no-emit-project --no-header -q -o src/requirements.txt",
+]
 
+[tasks.deploy]
+description = "Deploy or update NoBBomb (reads deploy/terraform.tfvars)"
+dir = "deploy"
+run = ["tofu init -upgrade", "tofu apply"]
 
-[settings]
-python.uv_venv_auto = true
-
-[tasks.build]
-description = "Deploy NoBBomb to your GCP project"
-alias = "deploy"
-run = "bash deploy.sh"
+[tasks.destroy]
+description = "Remove NoBBomb from the project"
+dir = "deploy"
+run = ["tofu init", "tofu destroy"]

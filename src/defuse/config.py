@@ -13,6 +13,13 @@ class Action(StrEnum):
     NONE = "NONE"  # alert only
 
 
+class ApiCallsAction(StrEnum):
+    """What the API call guard does when the project makes too many calls."""
+
+    ALERT = "ALERT"  # e-mail only
+    KILL = "KILL"  # run the configured Action
+
+
 @dataclass(frozen=True, slots=True)
 class Settings:
     project_id: str
@@ -24,6 +31,11 @@ class Settings:
     anti_burst_monthly_percent: float | None = 100.0
     anti_burst_rolling_limit: float | None = None
     anti_burst_rolling_hours: float = 24.0
+    # API call guard (None = off): Google API requests made in the project over
+    # the last N hours, whatever the service, priced or not.
+    api_calls_limit: float | None = None
+    api_calls_window_hours: float = 1.0
+    api_calls_action: ApiCallsAction = ApiCallsAction.ALERT
     firestore_database: str = "defuse"
     catalog_refresh_hours: float = 6.0
     budget_id: str = ""  # only notifications from this budget are trusted
@@ -64,21 +76,27 @@ class Settings:
                 return default
             return None if env[name].strip().lower() in {"", "off"} else number(name)
 
-        action_raw = env.get("DEFUSE_ACTION", Action.DISABLE_BILLING).strip().upper()
-        try:
-            action = Action(action_raw)
-        except ValueError as err:
-            allowed = ", ".join(a.value for a in Action)
-            raise ValueError(f"DEFUSE_ACTION must be one of {allowed}, got {action_raw!r}") from err
+        def choice[E: StrEnum](name: str, enum: type[E], default: E) -> E:
+            raw = env.get(name, "").strip().upper() or default.value
+            try:
+                return enum(raw)
+            except ValueError as err:
+                allowed = ", ".join(e.value for e in enum)
+                raise ValueError(f"{name} must be one of {allowed}, got {raw!r}") from err
 
         return cls(
             project_id=required("DEFUSE_PROJECT_ID"),
-            action=action,
+            action=choice("DEFUSE_ACTION", Action, Action.DISABLE_BILLING),
             monthly_budget=number("DEFUSE_MONTHLY_BUDGET"),
             currency=required("DEFUSE_CURRENCY").upper(),
             anti_burst_monthly_percent=optional("DEFUSE_ANTI_BURST_MONTHLY_PERCENT", 100.0),
             anti_burst_rolling_limit=optional("DEFUSE_ANTI_BURST_ROLLING_LIMIT", None),
             anti_burst_rolling_hours=number("DEFUSE_ANTI_BURST_ROLLING_HOURS", 24.0),
+            api_calls_limit=optional("DEFUSE_API_CALLS_LIMIT", None),
+            api_calls_window_hours=number("DEFUSE_API_CALLS_WINDOW_HOURS", 1.0),
+            api_calls_action=choice(
+                "DEFUSE_API_CALLS_ACTION", ApiCallsAction, ApiCallsAction.ALERT
+            ),
             firestore_database=env.get("DEFUSE_FIRESTORE_DATABASE", "").strip() or "defuse",
             catalog_refresh_hours=number("DEFUSE_CATALOG_REFRESH_HOURS", 6.0),
             budget_id=env.get("DEFUSE_BUDGET_ID", "").strip(),

@@ -8,6 +8,11 @@ Each run:
    usage of every family from Cloud Monitoring and price each usage series
    with its most expensive matching SKU.
 3. Trigger the kill switch as soon as one window's estimate reaches its limit.
+
+The API call guard runs first when enabled: it counts every Google API request
+made in the project over the last N hours (priced or not, from any caller) and
+alerts, or triggers the kill switch, above a limit. It catches what the cost
+estimate cannot see: a leaked API key on an unwatched API, a runaway loop.
 """
 
 from collections.abc import Callable, Iterable, Sequence
@@ -16,7 +21,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from defuse import log
-from defuse.config import Action, Settings
+from defuse.config import Action, ApiCallsAction, Settings
 from defuse.families import FAMILIES, Family
 from defuse.kill_switch import KillSwitch
 from defuse.pricing import Sku, max_cost
@@ -89,10 +94,19 @@ class AntiBurst:
         self.families = families
 
     def run(self, now: datetime) -> dict[str, Any]:
-        catalog = self._catalog(now)
         cur = self.settings.currency
         report: dict[str, Any] = {"currency": cur, "exceeded": False, "windows": []}
-        for window in self._windows(now):
+        windows = self._windows(now)
+        if self.settings.api_calls_limit is not None:
+            report["api_calls"] = calls = self._api_calls(now, required=not windows)
+            if calls["exceeded"]:
+                report["exceeded"] = True
+                if calls["killed"]:
+                    return report  # billing is cut: no need to estimate costs
+        if not windows:
+            return report
+        catalog = self._catalog(now)
+        for window in windows:
             total, lines = self._estimate(catalog, window, now)
             exceeded = total >= window.limit
             report["windows"].append(
@@ -123,10 +137,18 @@ class AntiBurst:
         s = self.settings
         # Checked here, not in Settings: a bad anti-burst setting must never
         # stop the budget kill switch, which reads the same configuration.
-        if s.anti_burst_monthly_limit is None and s.anti_burst_rolling_limit is None:
-            raise ValueError("no anti-burst window enabled (monthly or rolling)")
-        if not 1 <= s.anti_burst_rolling_hours <= MAX_ROLLING_HOURS:
-            raise ValueError(f"anti-burst rolling window must be 1 to {MAX_ROLLING_HOURS} hours")
+        if (
+            s.anti_burst_monthly_limit is None
+            and s.anti_burst_rolling_limit is None
+            and s.api_calls_limit is None
+        ):
+            raise ValueError("nothing to watch: enable a cost window or the API call guard")
+        for name, hours in (
+            ("rolling window", s.anti_burst_rolling_hours),
+            ("API call window", s.api_calls_window_hours),
+        ):
+            if not 1 <= hours <= MAX_ROLLING_HOURS:
+                raise ValueError(f"anti-burst {name} must be 1 to {MAX_ROLLING_HOURS} hours")
         windows = []
         if (monthly := s.anti_burst_monthly_limit) is not None:
             start = billing_month_start(now)
@@ -143,6 +165,55 @@ class AntiBurst:
                 )
             )
         return windows
+
+    def _api_calls(self, now: datetime, *, required: bool) -> dict[str, Any]:
+        s = self.settings
+        assert s.api_calls_limit is not None
+        limit, hours = s.api_calls_limit, s.api_calls_window_hours
+        label, start = f"last {hours:g}h", now - timedelta(hours=hours)
+        try:
+            series = self.usage.api_calls(start, now)
+        except Exception:
+            if required:
+                raise  # nothing else checked: fail the run
+            log.error("Cannot read API calls from Cloud Monitoring.", exc_info=True)
+            return {"window": label, "exceeded": False, "killed": False, "error": True}
+        per_api: dict[str, float] = {}
+        for item in series:
+            api = item.labels.get("service", "unknown")
+            per_api[api] = per_api.get(api, 0) + item.total
+        total = sum(per_api.values())
+        top = [
+            {"api": api, "calls": int(calls)}
+            for api, calls in sorted(per_api.items(), key=lambda kv: -kv[1])[:10]
+        ]
+        exceeded = total >= limit
+        log.info(
+            f"API calls ({label}): {total:,.0f} / {limit:,.0f}",
+            window="api_calls",
+            calls=int(total),
+            limit=limit,
+            top=top,
+        )
+        killed = False
+        if exceeded:
+            busiest = ", ".join(f"{t['api']} ({t['calls']:,})" for t in top[:3])
+            reason = f"{total:,.0f} API calls ({label}) >= limit {limit:,.0f}, busiest: {busiest}"
+            killed = s.api_calls_action is ApiCallsAction.KILL and s.action is not Action.NONE
+            if killed:
+                self.kill_switch.trigger(reason)
+            elif self._first("api_calls", f"{now.astimezone(BILLING_TZ):%Y-%m-%d}", now):
+                # Alert only: once a day is enough, the logs keep every run.
+                log.alert(f"Too many Google API calls on {s.project_id}: {reason}", top=top)
+        return {
+            "window": label,
+            "start": start.isoformat(),
+            "calls": int(total),
+            "limit": limit,
+            "exceeded": exceeded,
+            "killed": killed,
+            "top": top,
+        }
 
     def _estimate(
         self, catalog: Catalog, window: Window, now: datetime

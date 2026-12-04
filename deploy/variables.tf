@@ -34,6 +34,12 @@ variable "billing_account" {
   default     = null
 }
 
+variable "anti_burst_monthly_percent" {
+  description = "Trigger when the estimate for the billing month to date reaches this % of monthly_budget. null = off."
+  type        = number
+  default     = 100
+}
+
 variable "anti_burst_rolling_limit" {
   description = "Also trigger when the estimate over the last anti_burst_rolling_hours reaches this amount. null = off."
   type        = number
@@ -50,4 +56,22 @@ variable "anti_burst_enabled" {
   description = "Also estimate spend every few minutes from usage metrics, to react before the (delayed) budget notifications."
   type        = bool
   default     = true
+}
+
+variable "api_calls_limit" {
+  description = "Act when the project makes this many Google API requests over api_calls_window_hours, whatever the API. null = off."
+  type        = number
+  default     = null
+}
+
+variable "api_calls_window_hours" {
+  description = "Length of the API call window, in hours."
+  type        = number
+  default     = 1
+}
+
+variable "api_calls_action" {
+  description = "ALERT (e-mail only) or KILL (run the configured action) above api_calls_limit."
+  type        = string
+  default     = "ALERT"
 }

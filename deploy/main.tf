@@ -38,6 +38,11 @@ module "defuse" {
   billing_account    = var.billing_account
   anti_burst_enabled = var.anti_burst_enabled
 
-  anti_burst_rolling_limit = var.anti_burst_rolling_limit
-  anti_burst_rolling_hours = var.anti_burst_rolling_hours
+  anti_burst_monthly_percent = var.anti_burst_monthly_percent
+  anti_burst_rolling_limit   = var.anti_burst_rolling_limit
+  anti_burst_rolling_hours   = var.anti_burst_rolling_hours
+
+  api_calls_limit        = var.api_calls_limit
+  api_calls_window_hours = var.api_calls_window_hours
+  api_calls_action       = var.api_calls_action
 }

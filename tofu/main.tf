@@ -22,6 +22,9 @@ locals {
     DEFUSE_ANTI_BURST_MONTHLY_PERCENT = var.anti_burst_monthly_percent == null ? "off" : tostring(var.anti_burst_monthly_percent)
     DEFUSE_ANTI_BURST_ROLLING_LIMIT   = var.anti_burst_rolling_limit == null ? "off" : tostring(var.anti_burst_rolling_limit)
     DEFUSE_ANTI_BURST_ROLLING_HOURS   = tostring(var.anti_burst_rolling_hours)
+    DEFUSE_API_CALLS_LIMIT            = var.api_calls_limit == null ? "off" : tostring(var.api_calls_limit)
+    DEFUSE_API_CALLS_WINDOW_HOURS     = tostring(var.api_calls_window_hours)
+    DEFUSE_API_CALLS_ACTION           = var.api_calls_action
     DEFUSE_FIRESTORE_DATABASE         = google_firestore_database.state.name
     # billingAccounts/A/budgets/B -> B. The kill switch ignores messages from
     # any other budget, so publishing to the topic is not enough to trigger it.

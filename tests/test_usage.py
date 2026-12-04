@@ -1,9 +1,9 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
 from defuse.families import FAMILIES
-from defuse.usage import UsageReader, billing_month_start
+from defuse.usage import API_CALLS_METRIC, UsageReader, billing_month_start
 
 
 def test_billing_month_follows_pacific_time() -> None:
@@ -53,3 +53,25 @@ def test_between_sums_points() -> None:
     assert (
         request["aggregation"]["alignment_period"].total_seconds() == (now - start).total_seconds()
     )
+
+
+def test_api_calls_per_api() -> None:
+    client = FakeMetrics(
+        [
+            SimpleNamespace(
+                resource=SimpleNamespace(labels={"service": "firestore.googleapis.com"}),
+                metric=SimpleNamespace(labels={}),
+                points=[point(int64=40), point(int64=2)],
+            )
+        ]
+    )
+    now = datetime(2026, 12, 15, 12, tzinfo=UTC)
+    start = now - timedelta(hours=1)
+    [series] = UsageReader("p", client).api_calls(start, now)
+    assert (series.labels, series.total) == ({"service": "firestore.googleapis.com"}, 42)
+    request = client.requests[0]
+    assert request["filter"] == (
+        f'metric.type = "{API_CALLS_METRIC}" AND resource.type = "consumed_api"'
+    )
+    assert request["aggregation"]["group_by_fields"] == ["resource.label.service"]
+    assert request["aggregation"]["alignment_period"] == timedelta(hours=1)

@@ -134,8 +134,8 @@ resource "google_cloudfunctions2_function" "anti_burst" {
 
   lifecycle {
     precondition {
-      condition     = var.anti_burst_monthly_percent != null || var.anti_burst_rolling_limit != null
-      error_message = "Enable at least one anti-burst window (anti_burst_monthly_percent or anti_burst_rolling_limit), or set anti_burst_enabled = false."
+      condition     = var.anti_burst_monthly_percent != null || var.anti_burst_rolling_limit != null || var.api_calls_limit != null
+      error_message = "Enable something to watch (anti_burst_monthly_percent, anti_burst_rolling_limit or api_calls_limit), or set anti_burst_enabled = false."
     }
   }
 

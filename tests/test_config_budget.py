@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 
 from defuse.budget import InvalidNotificationError, parse
-from defuse.config import Action, Settings
+from defuse.config import Action, ApiCallsAction, Settings
 
 ENV = {
     "DEFUSE_PROJECT_ID": "my-project",
@@ -22,6 +22,8 @@ def test_settings_defaults() -> None:
     assert settings.anti_burst_monthly_limit == 50
     assert settings.anti_burst_rolling_limit is None
     assert settings.firestore_database == "defuse"
+    assert settings.api_calls_limit is None
+    assert settings.api_calls_action is ApiCallsAction.ALERT
 
 
 def test_settings_threshold() -> None:
@@ -46,6 +48,21 @@ def test_settings_rolling_window_only() -> None:
     assert settings.anti_burst_rolling_hours == 48
 
 
+def test_settings_api_call_guard() -> None:
+    settings = Settings.from_env(
+        {
+            **ENV,
+            "DEFUSE_API_CALLS_LIMIT": "100000",
+            "DEFUSE_API_CALLS_WINDOW_HOURS": "6",
+            "DEFUSE_API_CALLS_ACTION": "kill",
+        }
+    )
+    assert settings.api_calls_limit == 100_000
+    assert settings.api_calls_window_hours == 6
+    assert settings.api_calls_action is ApiCallsAction.KILL
+    assert Settings.from_env({**ENV, "DEFUSE_API_CALLS_LIMIT": "off"}).api_calls_limit is None
+
+
 @pytest.mark.parametrize(
     ("override", "message"),
     [
@@ -53,6 +70,11 @@ def test_settings_rolling_window_only() -> None:
         ({"DEFUSE_MONTHLY_BUDGET": "abc"}, "must be a number"),
         ({"DEFUSE_MONTHLY_BUDGET": "0"}, "must be > 0"),
         ({"DEFUSE_ACTION": "EXPLODE"}, "must be one of"),
+        (
+            {"DEFUSE_API_CALLS_ACTION": "PANIC"},
+            "DEFUSE_API_CALLS_ACTION must be one of ALERT, KILL",
+        ),
+        ({"DEFUSE_API_CALLS_LIMIT": "-1"}, "must be > 0"),
     ],
 )
 def test_settings_rejects_bad_values(override: dict[str, str], message: str) -> None:

@@ -100,6 +100,9 @@ Main module variables (all of them are in [`tofu/variables.tf`](tofu/variables.t
 | `anti_burst_monthly_percent` | `100` | Trigger when the month-to-date estimate reaches this % of the budget (`null` = off) |
 | `anti_burst_rolling_limit` | `null` (off) | Also trigger when the estimate over the last `anti_burst_rolling_hours` reaches this amount |
 | `anti_burst_rolling_hours` | `24` | Length of the rolling window (1 to 744) |
+| `api_calls_limit` | `null` (off) | [API call guard](#api-call-guard): act above this many Google API requests over `api_calls_window_hours` |
+| `api_calls_window_hours` | `1` | Length of the API call window (1 to 744) |
+| `api_calls_action` | `ALERT` | `ALERT` (e-mail, once a day) or `KILL` (run `action`) |
 | `region` | `us-central1` | Where the functions and the Firestore database run |
 
 The anti-burst guard watches the calendar month, a rolling window (for example "no more than 5 € in any 24 hours"), or both: the first limit reached triggers the action. A rolling window catches a burst early in the month, long before the monthly budget is in sight.
@@ -120,6 +123,19 @@ You get an e-mail when:
 - some usage cannot be priced (for example a model with no SKU yet), because that usage is then **not** counted;
 - Defuse itself fails, or stops running: no budget notification for a day, or no anti-burst run for an hour.
 
+## API call guard
+
+One metric to rule them all: Google counts every API request a project makes, whatever the API. The optional API call guard reads that count every 5 minutes and alerts (`ALERT`) or triggers the kill switch (`KILL`) above `api_calls_limit`. The alert names the busiest APIs.
+
+It has no idea of cost, but it sees what the anti-burst estimate cannot: the Gemini API with an AI Studio key, Maps, Translate, any API called by a leaked key or a runaway loop. Pick the limit from your usual traffic (*APIs & Services* dashboard) with a good margin. Defuse itself makes about 150 calls an hour, and a deploy a few hundred.
+
+```hcl
+api_calls_limit  = 100000  # requests per hour
+api_calls_action = "ALERT" # start with ALERT, switch to KILL once the limit is right
+```
+
+Born as a [standalone proof of concept](https://github.com/leo-kling/gcp-metrics-based-kill-switch).
+
 ## Native spend caps
 
 Since October 2026, Google Cloud offers [spend cap budgets](https://cloud.google.com/billing/docs/how-to/budgets-spend-caps): they pause one service in one project once its estimated spend reaches a limit. Only Gemini API, Vertex AI, Cloud Run and Cloud Run functions are covered so far. Use them alongside Defuse, especially for the **Gemini API (AI Studio)**, which the anti-burst guard does not watch: they stop the faulty service only, while Defuse covers the other services and stops the whole project as a last resort.
@@ -133,7 +149,7 @@ Usually nothing, or a few cents a month: two small functions, one scheduler job,
 ## Limits
 
 - **Not instant.** Metrics lag about 5 minutes and the check runs every 5 minutes, so a burst runs for about 10 minutes at best. A single long job, such as a huge BigQuery query, is only counted once it ends.
-- **Watched services only** for the fast path. Everything else (Gemini API through AI Studio, VMs and GPUs, network egress, Maps or SMS APIs behind a leaked key...) is only caught by the budget notification, hours or a day later. Restrict your API keys, cap what you can with quotas (for example BigQuery `QueryUsagePerDay`) and use [native spend caps](#native-spend-caps).
+- **Watched services only** for the cost estimate. Everything else (Gemini API through AI Studio, VMs and GPUs, network egress, Maps or SMS APIs behind a leaked key...) is only caught by the budget notification, hours or a day later, or by the [API call guard](#api-call-guard) when it is a flood of API calls. VMs, GPUs and egress make few calls: restrict your API keys, cap what you can with quotas (for example BigQuery `QueryUsagePerDay`) and use [native spend caps](#native-spend-caps).
 - **One project.** Other projects on the same billing account are not covered, including the ones AI Studio creates for you. Protect each of them ([`for_each`](#quick-start)).
 - **Upper bound.** If you legitimately run expensive variants (long-context Gemini, costly regions), the guard fires early. Raise `anti_burst_monthly_percent` or `anti_burst_rolling_limit` if needed.
 - **Can err low.** Gemini is priced at standard text rates: images, audio, video and opt-in Priority requests cost more. Usage with no matching SKU is alerted but not counted.

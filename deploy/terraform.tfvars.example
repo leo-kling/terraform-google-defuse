@@ -22,6 +22,16 @@ alert_emails = ["me@example.com"]
 # e.g. no more than 5 (in your currency) over any 24 hours.
 # anti_burst_rolling_limit = 5
 # anti_burst_rolling_hours = 24
+# Turn the month-to-date estimate off (e.g. rolling window only).
+# anti_burst_monthly_percent = null
+
+# API call guard: count every Google API request of the project, even on APIs
+# Defuse cannot price (Gemini API keys from AI Studio, Maps...). ALERT e-mails,
+# KILL runs the action above. Look at your usual traffic first (APIs & Services
+# dashboard), Defuse itself makes about 150 calls an hour.
+# api_calls_limit        = 100000
+# api_calls_window_hours = 1
+# api_calls_action       = "ALERT"
 
 # Disable the 5-minute usage-based estimate (budget notifications only).
 # anti_burst_enabled = false

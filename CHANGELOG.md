@@ -20,6 +20,7 @@ A rewrite from scratch, and a new name.
 
 ### Added
 - **Anti-burst windows:** the calendar month, a rolling window (for example "no more than 5 € in any 24 hours"), or both.
+- **API call guard** (`api_calls_limit`): counts every Google API request of the project over a window, priced or not, and alerts or triggers the kill switch above a limit, naming the busiest APIs. It covers what the cost estimate cannot see, such as the Gemini API with an AI Studio key. From the [metrics-based kill switch](https://github.com/leo-kling/gcp-metrics-based-kill-switch) proof of concept.
 - **E-mail alerts** when the kill switch acts, a watched price changes, some usage cannot be priced, Defuse fails, or Defuse stops running (no budget notification for a day, no anti-burst run for an hour).
 - Watched services: Firestore (reads, writes, deletes, TTL deletes), BigQuery on-demand queries per location, Gemini on Vertex AI (input and output tokens, thinking tokens included, every model).
 - Protect several projects with one module instance each (`for_each`).

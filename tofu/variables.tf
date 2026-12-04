@@ -118,6 +118,39 @@ variable "anti_burst_rolling_hours" {
   }
 }
 
+variable "api_calls_limit" {
+  description = "API call guard: act when the project makes this many Google API requests over the last api_calls_window_hours, whatever the API (priced by Defuse or not, Defuse's own calls included). null (default) turns it off."
+  type        = number
+  default     = null
+
+  validation {
+    condition     = var.api_calls_limit == null ? true : var.api_calls_limit > 0
+    error_message = "api_calls_limit must be > 0, or null."
+  }
+}
+
+variable "api_calls_window_hours" {
+  description = "Length of the API call guard window, in hours (1 to 744)."
+  type        = number
+  default     = 1
+
+  validation {
+    condition     = var.api_calls_window_hours >= 1 && var.api_calls_window_hours <= 744
+    error_message = "api_calls_window_hours must be between 1 and 744."
+  }
+}
+
+variable "api_calls_action" {
+  description = "What the API call guard does above api_calls_limit: ALERT (e-mail, once a day) or KILL (run the configured action)."
+  type        = string
+  default     = "ALERT"
+
+  validation {
+    condition     = contains(["ALERT", "KILL"], var.api_calls_action)
+    error_message = "api_calls_action must be ALERT or KILL."
+  }
+}
+
 variable "catalog_refresh_hours" {
   description = "How often, in hours, the anti-burst function refreshes its Cloud Billing Catalog price snapshot."
   type        = number

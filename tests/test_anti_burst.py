@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 
 from defuse.anti_burst import AntiBurst
-from defuse.config import Action, Settings
+from defuse.config import Action, ApiCallsAction, Settings
 from defuse.families import Family
 from defuse.pricing import Sku, Tier
 from defuse.state import CatalogSnapshot, State
@@ -27,6 +27,13 @@ class FakeUsage:
     def __init__(self, usage: dict[str, list[Series]], broken: set[str] = frozenset()) -> None:  # type: ignore[assignment]
         self.usage = usage
         self.broken = broken
+        self.api_windows: list[float] = []
+
+    def api_calls(self, start: datetime, now: datetime) -> list[Series]:
+        if "api_calls" in self.broken:
+            raise RuntimeError("monitoring down")
+        self.api_windows.append((now - start).total_seconds() / 3600)
+        return self.usage.get("api_calls", [])
 
     def between(self, family: Family, start: datetime, now: datetime) -> list[Series]:
         if family.name in self.broken:
@@ -68,6 +75,8 @@ def make(
     broken: set[str] | None = None,
     monthly_percent: float | None = 100.0,
     rolling_limit: float | None = None,
+    api_calls_limit: float | None = None,
+    api_calls_action: ApiCallsAction = ApiCallsAction.ALERT,
 ) -> tuple[AntiBurst, FakeKillSwitch, FakeCatalog]:
     settings = Settings(
         project_id="p",
@@ -77,6 +86,9 @@ def make(
         anti_burst_monthly_percent=monthly_percent,
         anti_burst_rolling_limit=rolling_limit,
         anti_burst_rolling_hours=24,
+        api_calls_limit=api_calls_limit,
+        api_calls_window_hours=2,
+        api_calls_action=api_calls_action,
     )
     kill_switch = FakeKillSwitch()
     catalog = FakeCatalog(
@@ -284,7 +296,7 @@ def test_rolling_window_still_checked_with_none(store: MemoryStore) -> None:
 
 @pytest.mark.parametrize(
     ("monthly", "rolling", "hours", "message"),
-    [(None, None, 24, "no anti-burst window"), (100, 3, 1000, "1 to 744 hours")],
+    [(None, None, 24, "nothing to watch"), (100, 3, 1000, "1 to 744 hours")],
 )
 def test_bad_window_settings_fail_the_run(
     store: MemoryStore, monthly: float | None, rolling: float | None, hours: float, message: str
@@ -309,3 +321,93 @@ def test_family_emptied_by_refresh_keeps_cached_prices(store: MemoryStore) -> No
     report = guard.run(NOW + timedelta(hours=7))
     assert report["windows"][0]["estimated_cost"] == 10.0
     assert len(kill_switch.reasons) == 2
+
+
+# --- API call guard ----------------------------------------------------------
+
+CALLS = {
+    "api_calls": [
+        Series({"service": "generativelanguage.googleapis.com"}, 900),
+        Series({"service": "firestore.googleapis.com"}, 80),
+        Series({"service": "monitoring.googleapis.com"}, 20),
+    ]
+}
+
+
+def test_api_calls_under_limit(store: MemoryStore, logs: Logs) -> None:
+    guard, kill_switch, _ = make(store, CALLS, api_calls_limit=5000)
+    report = guard.run(NOW)
+    calls = report["api_calls"]
+    assert (calls["calls"], calls["exceeded"], calls["window"]) == (1000, False, "last 2h")
+    assert calls["top"][0] == {"api": "generativelanguage.googleapis.com", "calls": 900}
+    assert guard.usage.api_windows == [2]  # type: ignore[attr-defined]
+    assert not report["exceeded"]
+    assert report["windows"]  # the cost window still runs
+    assert (kill_switch.reasons, logs.alerts) == ([], [])
+
+
+def test_api_calls_alert_only_never_kills(store: MemoryStore, logs: Logs) -> None:
+    guard, kill_switch, _ = make(store, CALLS, api_calls_limit=1000)
+    report = guard.run(NOW)
+    guard.run(NOW + timedelta(minutes=5))
+    assert report["exceeded"]
+    assert kill_switch.reasons == []
+    [alert] = logs.alerts  # once a day
+    assert "1,000 API calls (last 2h) >= limit 1,000" in alert["message"]
+    assert "generativelanguage.googleapis.com (900)" in alert["message"]
+    assert report["windows"]  # costs are still estimated
+    guard.run(NOW + timedelta(days=1))
+    assert len(logs.alerts) == 2
+
+
+def test_api_calls_kill_triggers_and_skips_costs(store: MemoryStore) -> None:
+    guard, kill_switch, catalog = make(
+        store, CALLS, api_calls_limit=500, api_calls_action=ApiCallsAction.KILL
+    )
+    report = guard.run(NOW)
+    assert report["exceeded"]
+    assert report["api_calls"]["killed"]
+    [reason] = kill_switch.reasons
+    assert reason.startswith("1,000 API calls (last 2h) >= limit 500")
+    assert report["windows"] == []
+    assert catalog.calls == 0
+
+
+def test_api_calls_kill_with_action_none_only_alerts(store: MemoryStore, logs: Logs) -> None:
+    guard, kill_switch, _ = make(
+        store, CALLS, api_calls_limit=500, api_calls_action=ApiCallsAction.KILL, action=Action.NONE
+    )
+    guard.run(NOW)
+    assert kill_switch.reasons == []
+    assert len(logs.alerts) == 1
+
+
+def test_api_calls_only(store: MemoryStore) -> None:
+    guard, _, catalog = make(store, CALLS, monthly_percent=None, api_calls_limit=5000)
+    report = guard.run(NOW)
+    assert report["api_calls"]["calls"] == 1000
+    assert report["windows"] == []
+    assert catalog.calls == 0  # no cost window: no catalog needed
+
+
+def test_api_calls_failure_does_not_stop_the_cost_windows(store: MemoryStore, logs: Logs) -> None:
+    guard, kill_switch, _ = make(
+        store, {"reads": [Series({}, 5_000_000)]}, broken={"api_calls"}, api_calls_limit=10
+    )
+    report = guard.run(NOW)
+    assert report["api_calls"]["error"]
+    assert kill_switch.reasons  # the monthly window still fired
+    assert any("Cannot read API calls" in e["message"] for e in logs.errors)
+
+
+def test_api_calls_failure_fails_the_run_when_alone(store: MemoryStore) -> None:
+    guard, _, _ = make(store, {}, monthly_percent=None, broken={"api_calls"}, api_calls_limit=10)
+    with pytest.raises(RuntimeError, match="monitoring down"):
+        guard.run(NOW)
+
+
+def test_bad_api_calls_window_fails_the_run(store: MemoryStore) -> None:
+    guard, _, _ = make(store, {}, api_calls_limit=10)
+    guard.settings = replace(guard.settings, api_calls_window_hours=0.5)
+    with pytest.raises(ValueError, match="API call window must be 1 to 744 hours"):
+        guard.run(NOW)

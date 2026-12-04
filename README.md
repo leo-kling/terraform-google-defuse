@@ -1,290 +1,127 @@
 # NoBBomb
 
-![Static Badge](https://img.shields.io/badge/version-0.1-f7f57c)
-![Static Badge](https://img.shields.io/badge/python-3.14-00c914)
-![Static Badge](https://img.shields.io/badge/contribution-open-00c914)
-![Static Badge](https://img.shields.io/badge/code%20style-black-000000)
-![Static Badge](https://img.shields.io/badge/linting-pylint-96981D)
+![version](https://img.shields.io/badge/version-2.0-f7f57c)
+![python](https://img.shields.io/badge/python-3.14-00c914)
+![opentofu](https://img.shields.io/badge/opentofu-1.10%2B-00c914)
+![license](https://img.shields.io/badge/license-MIT-00c914)
 [![Discord](https://img.shields.io/discord/1444015032252895275)](https://discord.gg/SgXCAQpTxy)
 
-<span align="justify">
+*No Billing Bomb*: a kill switch for Google Cloud projects. When spend reaches your budget, NoBBomb cuts billing (or shuts the project down) on its own.
 
-*No Billing Bomb (NoBBomb)*, a GCP Kill Switch & Anti-Burst solution.
+> [!NOTE]
+> **Rewritten with AI.** Version 2 was rebuilt from scratch with an AI coding assistant (Claude Code). I steered and reviewed every change, but I'll be straightforward: on this project, the AI writes better code than I do. That is why it did the rewrite. Judge the code on its merits: it is all here, tested and readable.
 
-## Introduction
+## Why
 
-All-in-one package to increase billing safety on GCP projects, featuring:
+GCP budgets **do not cap spend**. Google says so itself, and billing data can lag by a day:
 
-- An easy to configure `config.sh` file
-- An easy to deploy script (`deploy.sh`) (see [Deployed Resources](#deployed-resources))
-- Your project's Billing Account currency code (no conversion needed!)
-- A classic GCP budget alert:
-  - Email notifications
-  - Pub/Sub topic + Eventarc for automatic kill switch trigger
-- Custom Cloud Run service:
-  - **[Experimental]**  Anti-Burst on vulnerable [services](#burst-detection---monitored-services)
-    - Self-updating every 5th minute (10:00am, 10:05am, 10:10am, etc..)
-    - Uses Cloud Billing API for real-time [SKU prices](https://cloud.google.com/skus)
-    - Uses Cloud Monitoring API for 5-minute usage [metrics](https://docs.cloud.google.com/monitoring/api/metrics_gcp)
-    - A modular architecture to add more services (see [MonitoredService Object](#monitoredservice-object))
-    - Exploitable logs / http response on `/nobbomb` route (used by Cloud Scheduler)
-  - Kill switch with 3 modes:
-    - `SHUTDOWN`: Brutal Hard Stop ([shutdown project](https://docs.cloud.google.com/resource-manager/docs/creating-managing-projects#shutting_down_projects)) (auto unlink billing account)
-    - `DISABLE_BILLING`: Hard stop ([disable billing](https://docs.cloud.google.com/billing/docs/how-to/modify-project#disable_billing_for_a_project)) (default)
-    - `NONE`: Kill switch disabled -> You can add your own logic in the `kill_switch.py`
+> The budget doesn't automatically set a hard cap on spending. ([docs](https://cloud.google.com/billing/docs/how-to/budgets#budget-amount))
 
-ℹ️ Kill Switch mode works for both budget mechanisms (Budget Alert & Custom Cloud Run), so if you choose `SHUTDOWN` mode for example, the project will be shutdown either on budget threshold reach or on burst detection.
+A runaway loop on Firestore or Gemini can cost hundreds before the first budget e-mail. NoBBomb is meant for side projects, students, sandboxes and small businesses, where a surprise bill hurts more than downtime.
 
-## Before You Start
+![Billing lag times](docs/billing_lag_times.png)
 
-### Prerequisites
+## How it works
 
-**[Mandatory]** Edit the `config.sh` file to set your preferences before deploying.
-
-Ensure that you have sufficient permissions on the target GCP project (ex: *Owner*).
-
-If you need to deploy NoBBomb to a different project, re‑authenticate so the billing information updates correctly.
-
-Be aware that NoBBomb deployment has been tested exclusively on a `bash` shell.
-
-### Additional Notes
-
-Set `EXPERIMENTAL_FEATURE=0` in `config.sh` to disable the Cloud Run anti-burst feature and keep the service as a kill switch only.
-
-Note that you won't be notified when the billing is disabled (`DISABLE_BILLING` mode) but GCP does send an email when the project is shutdown (`SHUTDOWN` mode), so you can keep this in mind when choosing the kill switch mode.
-
-## Deployment
-
-### Standard
-
-Be sure to have `gcloud` CLI installed on your machine.
-
-Then run:
-
-```bash
-bash .mise-tasks/login.sh
-bash deploy.sh
+```mermaid
+flowchart LR
+  B[Budget] -->|hours late, every service| T[Pub/Sub] --> K[kill_switch]
+  S[Scheduler, every 5 min] --> A[anti_burst]
+  M[Cloud Monitoring usage] --> A
+  C[Billing Catalog prices] --> A
+  A -->|estimate >= budget| K
+  K --> X{{DISABLE_BILLING / SHUTDOWN / NONE}}
 ```
 
-### Mise
+Two complementary safety nets:
 
-If you're familiar with [mise](https://github.com/jdx/mise), simply run:
+| | Budget notification | Anti-burst estimate |
+|---|---|---|
+| Delay | hours (sometimes more than a day) | about 5 to 10 minutes |
+| Scope | every service | [watched services](#watched-services) |
+| Precision | exact | upper bound |
+
+Both trigger the same action:
+- `DISABLE_BILLING` (default) unlinks the billing account: paid resources stop, data is kept ([details](https://cloud.google.com/billing/docs/how-to/modify-project#disable_billing_for_a_project)).
+- `SHUTDOWN` shuts the whole project down. It can be restored for 30 days.
+- `NONE` only sends an alert.
+
+## Quick start
+
+You need **Owner** on the project and **Billing Account Administrator** (or Costs Manager) on its billing account, plus [mise](https://mise.jdx.dev) (or `tofu` and `gcloud` installed by hand).
 
 ```bash
 mise install
-mise login
-mise deploy
+gcloud auth application-default login
+cp deploy/terraform.tfvars.example deploy/terraform.tfvars   # set project, budget, e-mails
+mise run deploy
 ```
 
-## Deployed Resources
+Remove it with `mise run destroy`.
 
-- Services
-  - `artifactregistry.googleapis.com`
-  - `cloudbuild.googleapis.com`
-  - `run.googleapis.com`
-  - `eventarc.googleapis.com`
-  - `pubsub.googleapis.com`
-  - `cloudscheduler.googleapis.com`
-  - `billingbudgets.googleapis.com`
-- Service Account
-  - Named `nobbomb-kill-switch-sa@[GCP_PROJECT_ID].iam.gserviceaccount.com`
-  - IAM
-    - `roles/run.invoker` on the Cloud Run
-    - `roles/monitoring.viewer`
-    - `roles/serviceusage.serviceUsageAdmin`
-    - `roles/billing.admin`
-    - `roles/resourcemanager.projectDeleter`
-- Current Month Budget Alert
-  - Named: `nobbomb-budget-alert-[GCP_PROJECT_ID]`
-- Cloud Run Service with [FastAPI](https://github.com/fastapi/fastapi)
-  - Named `nobbomb-kill-switch`
-- Cloud Scheduler (At every 5th minute)
-  - Named `nobbomb-kill-switch-scheduler`
-- Pub/Sub Topic
-  - Named `nobbomb-budget-alert-topic`
-- Eventarc Trigger
-  - Named `nobbomb-pubsub-to-cloudrun-event-arc`
+**Already using OpenTofu/Terraform?** Use the module directly. Your `google` provider needs `user_project_override = true` and `billing_project` set, because the Budgets API requires a quota project.
 
-## Important Notes
-
-The script is designed to be idempotent, it checks if resources already exist before creating them, so you can re-run it safely if needed.
-
-The app generates its own expenses as it uses Cloud Run and Cloud Monitoring APIs, so be aware of this when deploying on low-budget projects. In my testing, it has never cost more than $1/month.
-
-The kill switch will activate for **both** budget mechanisms:
-- Cloud Budget Alert: On threshold reach OR on Cloud Run analysis
-- Custom Cloud Run: On experimental burst detection, which is based on real-time SKU price and usage data
-
-These approaches are **complementary** and increase safety, which could be summarized as:
-- Budget Alert is perfect but slow
-- Custom Cloud Run is fast but not perfect
-
-As the goal is not to be accurate to the cent, but to avoid large billing surprises, all SKUs are arbitrarily fetched from `us-central1`.
-
-Budget Alert applies to the total project cost while Cloud Run monitoring targets specific services only. For example, if Firestore alone causes a cost spike, the Cloud Run kill switch will still rely on the global monthly budget, even though other unrelated services may contribute to it. Since NoBBomb is intended to monitor specific services, this should not be an issue.
-
-If you choose the `SHUTDOWN` mode, the project pending deletion can be found [here](https://console.cloud.google.com/cloud-resource-manager?pendingDeletion=true).
-
-## Example Scenarios
-
-Good Case Scenario:
-- Your budget is set to 20$
-- You have nothing but Firestore
-- Firestore suddenly spikes to 20.01$
-- NoBBomb Cloud Run detects the spike and triggers the kill switch immediately
-
-Bad Case Scenario:
-- Your budget is set to 20$
-- A not monitored service (ex: Compute Engine) has a 19.99$ ongoing cost
-- Firestore suddenly spikes to 19.99$ and stops
-- Your total cost is now 39.98$ and only the budget alert will trigger once Billing data are updated
-
-Note that the *bad case scenario* is far better than having no protection at all, which would be a *disaster* scenario where sky's the limit.
-
-As NoBBomb is under heavy development, consider this behavior as a known limitation for now. I wish to improve it in the future by implementing 
-a logic that could better manage these situations.
-
-## Burst Detection - Monitored Services
-
-Monitored services / SKUs are listed in `src/config/monitored_services_list.py`. You can remove unwanted services by editing this file before deploying. Each object should be considered as a `MonitoredService` Object. Check the [MonitoredService Object](#monitoredservice-object) section for more details.
-
-Because some services use simple “count” metrics while others rely on more complex signals (ex: Gemini short/long context), burst-detection accuracy can vary by service. A “medium confidence” rating doesn’t mean a service isn’t monitored, it means the signal may be less precise than for high-confidence services.
-
-**Monitored with high confidence:**
-- **bigquery.googleapis.com**
-  - Read Bytes Scanned
-- **firestore.googleapis.com**
-  - Read
-  - Write
-  - Delete
-  - TTL delete
-
-**Monitored with medium confidence:**
-- **aiplatform.googleapis.com**
-  - Text Input/Output predictions
-    - gemini-3-pro
-    - gemini-3-flash
-    - gemini-2.5-pro
-    - gemini-2.5-flash
-    - gemini-2.5-flash-lite
-    - gemini-2.0-flash
-    - gemini-2.0-flash-lite
-
-
-## Functioning Details
-
-### Why this app ?
-
-This project aims to help as many people as possible, especially small businesses, students, and non-critical projects (dev environments, sandboxes).
-
-Here's an example graph illustrating GCP billing lag times using Firestore read operations:
-
-![Billing Lag Times](docs/billing_lag_times.png)
-
-Note that this is a *very* worst-case scenario graph, as GCP billing lag times can vary. My point here is to insist on the drifting nature of GCP billing.
-
-- [GCP Budget Amount Documentation](https://docs.cloud.google.com/billing/docs/how-to/budgets#budget-amount)
-> Caution: The budget doesn't automatically set a hard cap on spending. We recommend that you set your budget amount below your available funds, to account for delays in usage reporting.
-
-- [GCP Billing Documentation](https://docs.cloud.google.com/billing/docs/how-to/resolve-issues#missing-transactions)
-> Note: Google Cloud products report usage and cost data to Cloud Billing processes at varying intervals. As a result, you might see a delay between your use of Google Cloud services, and the usage and costs being available to view in Cloud Billing. Typically, your costs are available within a day, but can sometimes take more than 24 hours.
-
-
-### Architecture Overview
-
-Here is a simplified architecture diagram of NoBBomb:
-
-![Architecture Overview](docs/architecture_overview.png)
-
-
-### MonitoredService Object
-
-A MonitoredService Object represents a specific GCP service or SKU that NoBBomb monitors for potential cost spikes.
-
-#### Raw Object
-```python
-class MonitoredService:
-    # Hand crafted Data
-    service_name: str = ""
-    service_id: str = ""
-    sku_name: str = ""
-    sku_id: str = ""
-    # Cloud Billing
-    price_tier: int = 0
-    # Cloud Monitoring
-    metric_name: str = ""
-    metric_filter: str | None = None
-    # Computed Fields
-    price_per_unit: float | None = None
-    number_of_units: int | None = None
-    expense: float | None = None
+```hcl
+module "nobbomb" {
+  source         = "git::https://github.com/leo-kling/NoBBomb.git//tofu?ref=v2.0.0"
+  project_id     = "my-project"
+  monthly_budget = 50
+  alert_emails   = ["me@example.com"]
+}
 ```
 
-#### Firestore Read Example
-```python
-MonitoredService(
-    service_name="Firestore Read Operations",
-    service_id="EE2C-7FAC-5E08",
-    sku_name="read_ops",
-    sku_id="6A94-8525-876F",
-    metric_name="firestore.googleapis.com/document/read_ops_count",
-    metric_filter=None,
-)
-```
+**Upgrading from v1?** Run `mise destroy` from your v1 checkout first: v2 reuses the `nobbomb-kill-switch` name.
 
-#### Explanation of Fields
-- `service_name`: A human-readable name for the service or SKU being monitored.
-- `service_id`: The unique identifier for the GCP service.
-- `sku_name`: A human-readable name for the specific SKU being monitored.
-- `sku_id`: The unique identifier for the specific SKU.
-- `price_tier`: The price tier for the SKU (if applicable). [Example with Big Query](https://cloud.google.com/skus?hl=fr&filter=AB59-C5C0-8570).
-- `metric_name`: The Cloud Monitoring metric name used to track usage for this service or SKU.
-- `metric_filter`: (Optional) The metric filter associated with the metric, if applicable.
-- `price_per_unit`: (Computed Field) The price per unit for the SKU.
-- `number_of_units`: (Computed Field) The number of units used for the SKU, known from Cloud Monitoring data.
-- `expense`: (Computed Field) The total expense calculated for the SKU. Mix of `price_per_unit` and `number_of_units`.
+## Configuration
 
-Basically, `service_id` and `sku_id` are filled using the [GCP SKUs Catalog](https://cloud.google.com/skus).
+Main module variables (all of them are in [`tofu/variables.tf`](tofu/variables.tf)):
 
-The `prices` object is populated at runtime by querying the Cloud Billing API to fetch the latest pricing information for the specified SKU. This way, we can know how much each unit of usage costs, using the currency code of your Billing Account.
+| Variable | Default | |
+|---|---|---|
+| `project_id` | *required* | Project to protect |
+| `monthly_budget` | *required* | In the billing account currency |
+| `action` | `DISABLE_BILLING` | `DISABLE_BILLING`, `SHUTDOWN` or `NONE` |
+| `alert_emails` | `[]` | Up to 5 addresses for NoBBomb alerts and budget e-mails |
+| `anti_burst_enabled` | `true` | `false` keeps only the budget notifications |
+| `anti_burst_threshold_percent` | `100` | Trigger the anti-burst at this % of the budget |
+| `region` | `us-central1` | Where the functions and the Firestore database run |
 
-Last but not least, the `number_of_units` field is filled at runtime by querying the Cloud Monitoring API to get recent usage data for the specified metric type. 
+## Watched services
 
-By knowing the SKU parent service id, the SKU id and its related metric, we can fetch how many units have been used by SKU and calculate the cost accordingly. That way, we can approximate the cost of each monitored service in near real-time because the update delay of Cloud Monitoring is only 5 minutes.
+The anti-burst guard estimates month-to-date cost from usage metrics multiplied by live catalog prices, in your billing currency:
 
-#### Monitored Service Diagram
+- **Firestore**: reads, writes, deletes, TTL deletes
+- **BigQuery**: on-demand query bytes, priced per location
+- **Gemini on Vertex AI**: input and output tokens, for every model. New models are priced automatically.
 
-![Monitored Service Diagram](docs/monitored_service.png)
+Nothing is hard-coded per SKU. Each service is described once by a rule in [`families.py`](src/nobbomb/families.py), and SKUs and prices are re-read from the Cloud Billing Catalog every 6 hours. When several SKUs could apply (regions, Gemini variants), the **most expensive** one is used, so the estimate can only be too high, never too low.
 
-#### Usage
+You get an e-mail when:
+- the kill switch acts;
+- a watched SKU changes price;
+- some usage cannot be priced (for example a model with no SKU yet), because that usage is then **not** counted;
+- NoBBomb itself fails.
 
-`MonitoredService` are stored in a list called `MONITORED_SERVICES`.
+## Cost
 
-You can find them in the `src/config/monitored_services_list.py` file.
+Usually nothing, or a few cents a month. The functions, the single scheduler job and the Firestore reads stay within free tiers. The function images are stored in Artifact Registry.
 
-You can customize which services to monitor by editing this list before deploying NoBBomb.
+## Limits
 
-I think that the best approach is to monitor only the services that you're actually using in your project. For example, if you're using Firestore, keep only the Firestore-related `MonitoredService` Objects. This way, you can reduce false positives and focus on the services that matter most to you. That way, the anti-burst mechanism will be more effective and relevant to your specific use case.
+- **Not instant.** Metrics lag about 5 minutes and the check runs every 5 minutes, so a burst can still run for about 10 minutes.
+- **Watched services only** for the fast path. Anything else is caught by the budget notification, hours later.
+- **Upper bound.** If you legitimately run expensive variants (long-context Gemini, costly regions), the guard fires early. Raise `anti_burst_threshold_percent` if needed.
+- Gemini input is priced at the text rate. Audio and video input cost more.
+- Billing has to be re-enabled by hand once the kill switch has fired.
 
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). New watched services are the most welcome contribution.
+
+## Got a bill anyway?
+
+Read [So you got a huge GCP bill by accident, eh?](https://www.reddit.com/r/googlecloud/comments/x4gi71/so_you_got_a_huge_gcp_bill_by_accident_eh/) and contact Google Cloud support. In my experience they are understanding with small projects, especially when safeguards like this one were in place.
 
 ## Disclaimer
 
-Due to the rapid evolution of GCP, breaking changes may occur at any time. While I strive to maintain NoBBomb’s functionality, I cannot guarantee seamless operation or provide continuous, real-time updates.
-
-GCP billing is complex and doesn't always reflect usage in real-time. While NoBBomb aims to minimize billing surprises, it cannot guarantee 100% accuracy. I created this project to explore GCP APIs and provide a helpful tool for the community. That said, **use it at your own risk**.
-
-Testing and developing NoBBomb comes with its own GCP costs, which I cover personally. While I am not seeking financial donations, I value your respect for the work involved. You can support the project through any type of contribution, whether it's a pull request, a bug report, or simply a message with your feedback.
-
-## Additional Notes
-
-If you still got an unexpected billing surprise, know that there is an excellent post on the [r/googlecloud](https://www.reddit.com/r/googlecloud/) subreddit made by a (former?) Moderator, explaining what to do:
-
-[So you got a huge GCP bill by accident, eh?](https://www.reddit.com/r/googlecloud/comments/x4gi71/so_you_got_a_huge_gcp_bill_by_accident_eh/)
-
-In my experience, Google Cloud Support has been very helpful in resolving billing issues, especially for small projects. They could be more forgiving if it is your first time encountering such a situation. Having implemented security measures like NoBBomb can demonstrate your commitment to responsible usage, which may positively influence their decision. This is not guaranteed, but it's worth mentioning.
-
-## License
-
-This project is licensed under the terms of the MIT license.
-
-</span>
+GCP billing is complex and changes often. NoBBomb reduces the risk of a surprise bill but cannot rule it out. **Use it at your own risk.** MIT licensed.

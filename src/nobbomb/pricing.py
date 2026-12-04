@@ -23,15 +23,14 @@ class Sku:
     tiers: tuple[Tier, ...] = field(default=())
 
     def cost(self, base_units: float) -> float:
-        """Price of `base_units` of usage, walking the price tiers."""
+        """Upper bound: every unit at the highest tier price.
+
+        Free tiers are ignored on purpose: they are shared by every project of
+        the billing account (and some are daily), so counting them here could
+        only make the estimate too low.
+        """
         usage = base_units / self.base_units_per_usage_unit
-        total = 0.0
-        for i, tier in enumerate(self.tiers):
-            end = self.tiers[i + 1].start if i + 1 < len(self.tiers) else float("inf")
-            if usage <= tier.start:
-                break
-            total += (min(usage, end) - tier.start) * tier.unit_price
-        return total
+        return usage * max((t.unit_price for t in self.tiers), default=0.0)
 
     def to_dict(self) -> dict[str, Any]:
         return {

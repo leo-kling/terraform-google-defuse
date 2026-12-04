@@ -55,7 +55,8 @@ _GEMINI_SKU = re.compile(
     r"^gemini (?P<models>.+?)\s+(?:- )?(?:(?:ga|global|regional|thinking) )*"
     r"text (?P<direction>input|output)\b(?P<rest>.*)$"
 )
-# Discounted or opt-in modes: never what a runaway workload is billed at by default.
+# Discounted modes, opt-in Priority (about 1.8x, would inflate every estimate)
+# and products measured by other metrics (tuning, Live API).
 _GEMINI_EXCLUDED = re.compile(
     r"batch|cach|storage|off-?peak|flex|deferred|priority|tuning|tuned|live", re.IGNORECASE
 )

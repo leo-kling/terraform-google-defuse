@@ -13,6 +13,7 @@ ENV = {
     "NOBBOMB_MONTHLY_BUDGET": "10",
     "NOBBOMB_CURRENCY": "USD",
     "NOBBOMB_ACTION": "DISABLE_BILLING",
+    "NOBBOMB_BUDGET_ID": "b-123",
 }
 
 
@@ -34,9 +35,10 @@ def triggered(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return reasons
 
 
-def event(payload: Any) -> Any:
+def event(payload: Any, budget_id: str = "b-123") -> Any:
     data = base64.b64encode(json.dumps(payload).encode()).decode()
-    return SimpleNamespace(data={"message": {"data": data, "attributes": {"schemaVersion": "1.0"}}})
+    attributes = {"schemaVersion": "1.0", "budgetId": budget_id}
+    return SimpleNamespace(data={"message": {"data": data, "attributes": attributes}})
 
 
 def test_kill_switch_fires_when_exceeded(triggered: list[str]) -> None:
@@ -60,3 +62,10 @@ def test_kill_switch_acks_malformed_messages(triggered: list[str], logs: Logs, d
     main.kill_switch(SimpleNamespace(data=data))  # type: ignore[arg-type]
     assert triggered == []
     assert logs.errors
+
+
+def test_kill_switch_rejects_other_budgets(triggered: list[str], logs: Logs) -> None:
+    """Publishing a forged overrun on the topic must not be enough."""
+    main.kill_switch(event({"costAmount": 99, "budgetAmount": 1}, budget_id="forged"))
+    assert triggered == []
+    assert "expected 'b-123'" in logs.errors[0]["message"]

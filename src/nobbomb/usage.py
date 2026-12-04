@@ -1,5 +1,6 @@
 """Month-to-date usage from Cloud Monitoring (about 5 minutes behind real time)."""
 
+import math
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -53,9 +54,11 @@ class UsageReader:
                 "filter": metric_filter,
                 "interval": {"start_time": start, "end_time": now},
                 "aggregation": {
-                    # Daily sums, summed again below: alignment periods are capped
-                    # well below a month.
-                    "alignment_period": timedelta(days=1),
+                    # One bucket covering the whole billing month: shorter buckets
+                    # are aligned on end_time and would spill into last month.
+                    "alignment_period": timedelta(
+                        seconds=max(60, math.ceil((now - start).total_seconds()))
+                    ),
                     "per_series_aligner": monitoring_v3.Aggregation.Aligner.ALIGN_SUM,
                     "cross_series_reducer": monitoring_v3.Aggregation.Reducer.REDUCE_SUM,
                     "group_by_fields": list(family.group_by),

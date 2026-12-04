@@ -19,7 +19,7 @@ from nobbomb.families import FAMILIES, Family
 from nobbomb.kill_switch import KillSwitch
 from nobbomb.pricing import Sku, max_cost
 from nobbomb.state import Catalog, CatalogSnapshot, State
-from nobbomb.usage import UsageReader
+from nobbomb.usage import UsageReader, billing_month_start
 
 SkuFetcher = Callable[[str, str], Iterable[Sku]]  # (service_id, currency) -> SKUs
 
@@ -45,8 +45,9 @@ def diff_catalogs(old: Catalog, new: Catalog) -> dict[str, list[Any]]:
             {
                 "sku": sku_id,
                 "description": sku.description,
-                "old": [[t.start, t.unit_price] for t in old_by_id[sku_id].tiers],
-                "new": [[t.start, t.unit_price] for t in sku.tiers],
+                # Firestore rejects arrays nested in arrays: tiers as objects.
+                "old": [{"start": t.start, "price": t.unit_price} for t in old_by_id[sku_id].tiers],
+                "new": [{"start": t.start, "price": t.unit_price} for t in sku.tiers],
             }
             for sku_id, sku in sorted(new_by_id.items())
             if sku_id in old_by_id and old_by_id[sku_id].tiers != sku.tiers
@@ -144,7 +145,8 @@ class AntiBurst:
 
     def _first_this_month(self, key: str, now: datetime) -> bool:
         try:
-            return self.state.should_alert(key, now, f"{now:%Y-%m}")
+            # Billing months follow Pacific time, like the usage they describe.
+            return self.state.should_alert(key, now, f"{billing_month_start(now):%Y-%m}")
         except Exception:
             log.error("Cannot read alert history from Firestore, alerting anyway.", exc_info=True)
             return True
@@ -153,12 +155,10 @@ class AntiBurst:
 
     def _catalog(self, now: datetime) -> Catalog:
         cached = self._load_cached()
+        if cached and cached.currency != self.settings.currency:
+            cached = None  # prices in another currency are useless
         max_age = timedelta(hours=self.settings.catalog_refresh_hours)
-        if (
-            cached
-            and cached.currency == self.settings.currency
-            and now - cached.refreshed_at < max_age
-        ):
+        if cached and now - cached.refreshed_at < max_age:
             return cached.families
         try:
             fresh = CatalogSnapshot(now, self.settings.currency, self._fetch())
@@ -167,7 +167,7 @@ class AntiBurst:
                 raise
             log.error("Catalog refresh failed, using the cached one.", exc_info=True)
             return cached.families
-        if cached and cached.currency == fresh.currency:
+        if cached:
             self._report_changes(cached.families, fresh.families, now)
         try:
             self.state.save_catalog(fresh)

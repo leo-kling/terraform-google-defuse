@@ -194,3 +194,19 @@ def test_firestore_outage_does_not_disable_the_guard(logs: Logs) -> None:
     )
     assert guard.run(NOW)["exceeded"]
     assert kill_switch.reasons  # fail open: alert rather than stay silent
+
+
+def test_monthly_alerts_follow_the_billing_month(store: MemoryStore) -> None:
+    """00:05 UTC on 1 Dec is still November in Pacific time."""
+    guard, kill_switch, _ = make(store, {"reads": [Series({}, 5_000_000)]}, action=Action.NONE)
+    guard.run(datetime(2026, 12, 1, 0, 5, tzinfo=UTC))  # November overrun
+    guard.run(datetime(2026, 12, 20, tzinfo=UTC))  # December overrun: must alert again
+    assert len(kill_switch.reasons) == 2
+
+
+def test_cache_in_another_currency_is_never_used(store: MemoryStore) -> None:
+    State(store).save_catalog(CatalogSnapshot(NOW, "EUR", {"reads": [sku("A", "Reads", 1.0)]}))
+    guard, _, catalog = make(store, {})
+    catalog.fail = True
+    with pytest.raises(RuntimeError):
+        guard.run(NOW)

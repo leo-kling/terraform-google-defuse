@@ -57,8 +57,20 @@ def logs() -> Iterator[Logs]:
     handler.setStream(previous)
 
 
+def _check_firestore_value(value: Any, in_array: bool = False) -> None:
+    """Firestore rejects arrays directly nested in arrays."""
+    if isinstance(value, list | tuple):
+        if in_array:
+            raise ValueError("Firestore does not support nested arrays")
+        for item in value:
+            _check_firestore_value(item, in_array=True)
+    elif isinstance(value, dict):
+        for item in value.values():
+            _check_firestore_value(item)
+
+
 class MemoryStore:
-    """In-memory stand-in for FirestoreStore."""
+    """In-memory stand-in for FirestoreStore, with Firestore's value rules."""
 
     def __init__(self) -> None:
         self.docs: dict[str, dict[str, Any]] = {}
@@ -68,9 +80,11 @@ class MemoryStore:
         return self.docs.get(key)
 
     def set(self, key: str, data: dict[str, Any]) -> None:
+        _check_firestore_value(data)
         self.docs[key] = data
 
     def append(self, collection: str, data: dict[str, Any]) -> None:
+        _check_firestore_value(data)
         self.collections.setdefault(collection, []).append(data)
 
 

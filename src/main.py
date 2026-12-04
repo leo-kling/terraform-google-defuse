@@ -20,8 +20,15 @@ def kill_switch(cloud_event: Any) -> None:
     """Budget notification from Pub/Sub. Raising makes Pub/Sub retry."""
     settings = Settings.from_env()
     try:
-        notification = budget.parse(cloud_event.data["message"]["data"])
-    except (budget.InvalidNotificationError, KeyError, TypeError) as err:
+        message = cloud_event.data["message"]
+        notification = budget.parse(message["data"])
+        sender = (message.get("attributes") or {}).get("budgetId", "")
+        if settings.budget_id and sender != settings.budget_id:
+            # Anyone allowed to publish on the topic could otherwise forge an overrun.
+            raise budget.InvalidNotificationError(
+                f"message from budget {sender!r}, expected {settings.budget_id!r}"
+            )
+    except (budget.InvalidNotificationError, KeyError, TypeError, AttributeError) as err:
         # A malformed message will never parse: log it (e-mailed) and ack it.
         log.error(f"Ignoring invalid budget notification: {err}")
         return

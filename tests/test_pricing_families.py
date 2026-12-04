@@ -22,11 +22,12 @@ def price(
 # --- tiers -------------------------------------------------------------------
 
 
-def test_tiered_cost_with_free_tier() -> None:
+def test_free_tiers_are_ignored() -> None:
+    """Free tiers are shared by the whole billing account: never count on them."""
     bq = Sku("x", "Analysis", ("us",), "TiBy", TIB, (Tier(0, 0.0), Tier(1, 6.25)))
     assert bq.cost(0) == 0
-    assert bq.cost(TIB // 2) == 0
-    assert bq.cost(5 * TIB) == pytest.approx(25.0)
+    assert bq.cost(TIB // 2) == pytest.approx(3.125)
+    assert bq.cost(5 * TIB) == pytest.approx(31.25)
 
 
 def test_flat_cost() -> None:
@@ -47,10 +48,10 @@ def test_max_cost_empty() -> None:
 
 
 def test_firestore_uses_most_expensive_location(catalog: dict[str, list[Sku]]) -> None:
-    # Iowa is 0.30 USD / million reads; North America 5 is 0.60: upper bound wins.
+    # Iowa is 0.30 USD / million reads, the priciest locations 0.60: upper bound wins.
     assert price(catalog, "firestore_reads", {}, 1_000_000) == (
         0.6,
-        "Cloud Firestore Read Ops North America 5",
+        "Cloud Firestore Read Ops Europe 3 (with free tier)",
     )
 
 
@@ -62,10 +63,10 @@ def test_firestore_ignores_enterprise_and_small_ops(catalog: dict[str, list[Sku]
 @pytest.mark.parametrize(
     ("location", "expected"),
     [
-        ("US", (25.0, "Analysis")),
-        ("EU", (25.0, "Analysis")),
-        ("us-central1", (25.0, "Analysis (us-central1)")),
-        ("europe-west9", (31.25, "Analysis (europe-west9)")),
+        ("US", (31.25, "Analysis")),
+        ("EU", (31.25, "Analysis")),
+        ("us-central1", (31.25, "Analysis (us-central1)")),
+        ("europe-west9", (39.0625, "Analysis (europe-west9)")),
         # Unknown location: most expensive SKU (BigQuery Omni, no free tier).
         ("mars-north1", (52.7345, "Analysis (aws-ap-southeast-2)")),
     ],

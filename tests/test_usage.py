@@ -33,7 +33,7 @@ def test_month_to_date_sums_daily_points() -> None:
         [
             SimpleNamespace(
                 resource=SimpleNamespace(labels={"model_user_id": "gemini-2.5-flash"}),
-                metric=SimpleNamespace(labels={"type": "input"}),
+                metric=SimpleNamespace(labels={}),  # only group_by labels come back
                 points=[point(int64=100), point(int64=50), point(double=0.5)],
             )
         ]
@@ -41,10 +41,15 @@ def test_month_to_date_sums_daily_points() -> None:
     now = datetime(2026, 12, 15, 12, tzinfo=UTC)
     [series] = UsageReader("p", client).month_to_date(family, now)
     assert series.total == 150.5
-    assert series.labels == {"model_user_id": "gemini-2.5-flash", "type": "input"}
+    assert series.labels == {"model_user_id": "gemini-2.5-flash"}
 
     request = client.requests[0]
     assert request["name"] == "projects/p"
     assert request["filter"].startswith(f'metric.type = "{family.metric}" AND ')
     assert request["aggregation"]["group_by_fields"] == ["resource.label.model_user_id"]
     assert request["interval"]["end_time"] == now
+    # One bucket spanning exactly the billing month, so nothing spills from last month.
+    start = request["interval"]["start_time"]
+    assert (
+        request["aggregation"]["alignment_period"].total_seconds() == (now - start).total_seconds()
+    )

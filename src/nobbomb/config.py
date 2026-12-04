@@ -22,6 +22,7 @@ class Settings:
     anti_burst_threshold_percent: float = 100.0
     firestore_database: str = "nobbomb"
     catalog_refresh_hours: float = 6.0
+    budget_id: str = ""  # only notifications from this budget are trusted
 
     @property
     def anti_burst_limit(self) -> float:
@@ -69,4 +70,5 @@ class Settings:
             anti_burst_threshold_percent=number("NOBBOMB_ANTI_BURST_THRESHOLD", 100.0),
             firestore_database=env.get("NOBBOMB_FIRESTORE_DATABASE", "").strip() or "nobbomb",
             catalog_refresh_hours=number("NOBBOMB_CATALOG_REFRESH_HOURS", 6.0),
+            budget_id=env.get("NOBBOMB_BUDGET_ID", "").strip(),
         )

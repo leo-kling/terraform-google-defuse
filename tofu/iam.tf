@@ -20,6 +20,15 @@ resource "google_project_iam_member" "runtime_monitoring_viewer" {
   member  = google_service_account.runtime.member
 }
 
+# Eventarc refuses to create the budget trigger ("Caller does not have
+# required permission to use project") unless the trigger's identity has
+# serviceusage.services.use.
+resource "google_project_iam_member" "runtime_service_usage_consumer" {
+  project = var.project_id
+  role    = "roles/serviceusage.serviceUsageConsumer"
+  member  = google_service_account.runtime.member
+}
+
 # Unlink the project's billing account (DISABLE_BILLING, and SHUTDOWN which
 # unlinks first). Granted on the project, not the billing account, so it
 # cannot touch other projects.
@@ -118,6 +127,7 @@ resource "time_sleep" "iam_propagation" {
   depends_on = [
     google_project_service.this,
     google_project_iam_member.runtime_monitoring_viewer,
+    google_project_iam_member.runtime_service_usage_consumer,
     google_project_iam_member.runtime_billing_project_manager,
     google_project_iam_member.runtime_browser,
     google_project_iam_member.runtime_project_deleter,

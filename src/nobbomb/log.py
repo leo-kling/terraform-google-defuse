@@ -15,7 +15,13 @@ _logger = logging.getLogger("nobbomb")
 
 class _JsonFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
-        entry: dict[str, Any] = {"severity": record.levelname, "message": record.getMessage()}
+        # "app" keeps every line a jsonPayload: Cloud Logging turns a JSON line
+        # holding only "message" (and "severity") into a plain textPayload.
+        entry: dict[str, Any] = {
+            "severity": record.levelname,
+            "message": record.getMessage(),
+            "app": "nobbomb",
+        }
         entry.update(getattr(record, "fields", {}))
         if record.exc_info:
             entry["exception"] = self.formatException(record.exc_info)

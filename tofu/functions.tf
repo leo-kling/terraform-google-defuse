@@ -139,7 +139,9 @@ resource "google_cloudfunctions2_function" "anti_burst" {
     }
   }
 
-  depends_on = [time_sleep.iam_propagation]
+  # After the kill switch: on a new project, the first function deployed
+  # creates Cloud Functions' staging bucket, and two at once fail with a 409.
+  depends_on = [time_sleep.iam_propagation, google_cloudfunctions2_function.kill_switch]
 }
 
 # Lets the scheduler job (OIDC token of the runtime SA) call the function.

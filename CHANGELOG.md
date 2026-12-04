@@ -29,6 +29,7 @@ A rewrite from scratch, and a new name.
 - `mise run check`: every check in parallel on a live board, in about a second (`--fix` formats).
 - `mise run stress`: generates a little real paid usage on the watched services, in parallel, to test Defuse on a sandbox project. It asks for confirmation and shows the estimated cost first.
 - CI: lint, types, tests, `tofu validate`.
+- `AGENTS.md`: instructions for AI coding agents, to help a user run Defuse safely or to change the code.
 
 ### Fixed
 Bugs from NoBBomb 0.1 that the rewrite removes:

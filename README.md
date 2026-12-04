@@ -176,7 +176,7 @@ To remove Defuse instead while billing is unlinked, set `billing_account` in `te
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). New watched services are the most welcome contribution.
+See [CONTRIBUTING.md](CONTRIBUTING.md). New watched services are the most welcome contribution. Using an AI agent? Point it to [AGENTS.md](AGENTS.md).
 
 ## Got a bill anyway?
 

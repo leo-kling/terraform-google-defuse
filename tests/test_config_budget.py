@@ -36,7 +36,7 @@ def test_settings_rolling_window_only() -> None:
     settings = Settings.from_env(
         {
             **ENV,
-            "NOBBOMB_ANTI_BURST_MONTHLY_PERCENT": "",
+            "NOBBOMB_ANTI_BURST_MONTHLY_PERCENT": "off",
             "NOBBOMB_ANTI_BURST_ROLLING_LIMIT": "5",
             "NOBBOMB_ANTI_BURST_ROLLING_HOURS": "48",
         }

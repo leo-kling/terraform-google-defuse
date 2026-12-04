@@ -17,9 +17,10 @@ locals {
     NOBBOMB_ACTION         = var.action
     NOBBOMB_MONTHLY_BUDGET = tostring(var.monthly_budget)
     NOBBOMB_CURRENCY       = data.google_billing_account.this.currency_code
-    # Empty string = window off.
-    NOBBOMB_ANTI_BURST_MONTHLY_PERCENT = var.anti_burst_monthly_percent == null ? "" : tostring(var.anti_burst_monthly_percent)
-    NOBBOMB_ANTI_BURST_ROLLING_LIMIT   = var.anti_burst_rolling_limit == null ? "" : tostring(var.anti_burst_rolling_limit)
+    # "off", not "": the provider ignores a change to an empty value, so a
+    # window could never be turned off again.
+    NOBBOMB_ANTI_BURST_MONTHLY_PERCENT = var.anti_burst_monthly_percent == null ? "off" : tostring(var.anti_burst_monthly_percent)
+    NOBBOMB_ANTI_BURST_ROLLING_LIMIT   = var.anti_burst_rolling_limit == null ? "off" : tostring(var.anti_burst_rolling_limit)
     NOBBOMB_ANTI_BURST_ROLLING_HOURS   = tostring(var.anti_burst_rolling_hours)
     NOBBOMB_FIRESTORE_DATABASE         = google_firestore_database.state.name
     # billingAccounts/A/budgets/B -> B. The kill switch ignores messages from

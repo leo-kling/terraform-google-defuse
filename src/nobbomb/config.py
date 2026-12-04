@@ -59,10 +59,10 @@ class Settings:
             return value
 
         def optional(name: str, default: float | None) -> float | None:
-            """Absent: default. Present but empty: off."""
+            """Absent: default. "off" (or empty): disabled."""
             if name not in env:
                 return default
-            return number(name) if env[name].strip() else None
+            return None if env[name].strip().lower() in {"", "off"} else number(name)
 
         action_raw = env.get("NOBBOMB_ACTION", Action.DISABLE_BILLING).strip().upper()
         try:

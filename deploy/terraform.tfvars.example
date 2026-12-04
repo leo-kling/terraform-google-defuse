@@ -33,5 +33,9 @@ alert_emails = ["me@example.com"]
 # api_calls_window_hours = 1
 # api_calls_action       = "ALERT"
 
+# Daily review by Gemini (Vertex AI, in this project): e-mails a warning when
+# the last 8 days look wrong. Advice only, it never cuts billing. ~1 cent a day.
+# ai_review_enabled = true
+
 # Disable the 5-minute usage-based estimate (budget notifications only).
 # anti_burst_enabled = false

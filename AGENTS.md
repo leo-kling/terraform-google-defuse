@@ -30,6 +30,7 @@ Never edit, commit or print `deploy/terraform.tfvars` (project id, e-mails) or `
     --format 'value(timestamp, severity, jsonPayload.message)'
   ```
 - **What happened?** Alerts (what was e-mailed) have `jsonPayload.defuse_alert=true`. The kill switch logs `Kill switch triggered (...)` with the reason. Estimates are logged as `Anti-burst estimate (...)`, API calls as `API calls (...)`, with the per-SKU or per-API breakdown in `jsonPayload`.
+- **Gemini review** (if `ai_review_enabled`): logged daily as `Gemini review...`, with its findings in `jsonPayload.findings`. It is advice: Gemini never acts.
 - **Price history:** Firestore database `defuse`, collection `sku_changes`.
 - **The kill switch fired:** follow [After the kill switch fired](README.md#after-the-kill-switch-fired) in order. Find the cause before suggesting to relink billing.
 - **Limits:** see [Limits](README.md#limits) before claiming Defuse covers something.
@@ -44,6 +45,7 @@ Never edit, commit or print `deploy/terraform.tfvars` (project id, e-mails) or `
   - Every kill action is idempotent, and errors are raised, not swallowed, so Pub/Sub retries.
   - A bad anti-burst setting must never stop the budget kill switch: it reads the same configuration.
   - Least privilege: the runtime service account gets only the roles the code needs.
+  - AI (the Gemini review) may advise, never decide: no kill, and no limit, may depend on a model's answer.
 - To watch a new service, add a `Family` (see [CONTRIBUTING.md](CONTRIBUTING.md#watching-a-new-service)).
 - Every user-facing change updates [CHANGELOG.md](CHANGELOG.md) (section `Unreleased`) and the README if it changes how Defuse is used.
 - Google trademark rules: the product name is "Defuse". Never put "Google" or "GCP" in a name. "Google Cloud" only in descriptive text.

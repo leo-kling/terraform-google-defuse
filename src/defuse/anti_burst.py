@@ -110,7 +110,7 @@ class AntiBurst:
                     return report  # billing is cut: no need to estimate costs
         if not windows:
             return report
-        catalog = self._catalog(now)
+        catalog = self.catalog(now)
         for window in windows:
             total, lines = self._estimate(catalog, window, now)
             exceeded = total >= window.limit
@@ -295,7 +295,8 @@ class AntiBurst:
 
     # --- catalog --------------------------------------------------------------
 
-    def _catalog(self, now: datetime) -> Catalog:
+    def catalog(self, now: datetime) -> Catalog:
+        """Resolved SKUs per family, from the Firestore cache or a fresh catalog read."""
         cached = self._load_cached()
         if cached and cached.currency != self.settings.currency:
             cached = None  # prices in another currency are useless

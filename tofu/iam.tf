@@ -108,6 +108,15 @@ resource "google_project_iam_member" "build_artifact_writer" {
   member  = google_service_account.build.member
 }
 
+# Call Gemini on Vertex AI for the optional daily review.
+resource "google_project_iam_member" "runtime_ai_user" {
+  count = local.ai_review ? 1 : 0
+
+  project = var.project_id
+  role    = "roles/aiplatform.user"
+  member  = google_service_account.runtime.member
+}
+
 # Read the source archive. Project-level because Cloud Functions copies the
 # source to its own staging bucket, whose name is not known in advance.
 resource "google_project_iam_member" "build_object_viewer" {
@@ -142,6 +151,7 @@ resource "time_sleep" "iam_propagation" {
     google_project_iam_member.runtime_billing_project_manager,
     google_project_iam_member.runtime_browser,
     google_project_iam_member.runtime_project_deleter,
+    google_project_iam_member.runtime_ai_user,
     google_project_iam_member.runtime_datastore_user,
     google_project_iam_member.build_log_writer,
     google_project_iam_member.build_artifact_writer,

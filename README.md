@@ -105,6 +105,7 @@ Main module variables (all of them are in [`tofu/variables.tf`](tofu/variables.t
 | `api_calls_limit` | `null` (off) | [API call guard](#api-call-guard): act above this many Google API requests over `api_calls_window_hours` |
 | `api_calls_window_hours` | `1` | Length of the API call window (1 to 744) |
 | `api_calls_action` | `ALERT` | `ALERT` (e-mail, once a day) or `KILL` (run `action`) |
+| `ai_review_enabled` | `false` | [Gemini review](#gemini-review): a daily look at the last 8 days, e-mailing a warning if something seems wrong |
 | `region` | `us-central1` | Where the functions and the Firestore database run |
 
 The anti-burst guard watches the calendar month, a rolling window (for example "no more than 5 € in any 24 hours"), or both: the first limit reached triggers the action. A rolling window catches a burst early in the month, long before the monthly budget is in sight.
@@ -137,6 +138,12 @@ api_calls_action = "ALERT" # start with ALERT, switch to KILL once the limit is 
 ```
 
 Born as a [standalone proof of concept](https://github.com/leo-kling/gcp-metrics-based-kill-switch).
+
+## Gemini review
+
+Optional, off by default (`ai_review_enabled = true`). Once a day, Defuse hands Gemini what it knows: estimated cost and API calls for each of the last 8 days, its limits and the alerts it already sent. Gemini answers whether anything deserves a human look (a spike, steady growth toward a limit, an API with unusual traffic, limits that no longer fit the usage) and you get an e-mail only when it does.
+
+Gemini **only advises**: it never triggers the kill switch, and if it fails, the protection is unchanged. It runs on Vertex AI in the protected project itself, so the data stays there. A review costs about a cent. To try it right away: `gcloud scheduler jobs run defuse-ai-review --project PROJECT --location REGION`.
 
 ## Native spend caps
 

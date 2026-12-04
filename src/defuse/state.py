@@ -76,6 +76,10 @@ class State:
     def record_changes(self, at: datetime, changes: dict[str, Any]) -> None:
         self._store.append("sku_changes", {"at": at, **changes})
 
+    def sent_alerts(self) -> dict[str, str]:
+        """Alert key -> the period it was last sent for ('2026-12', '2026-12-04')."""
+        return dict((self._store.get("alerts") or {}).get("sent", {}))
+
     def should_alert(self, key: str, now: datetime, period_key: str) -> bool:
         """True once per (key, period): e.g. period_key='2026-12' -> once a month."""
         sent = (self._store.get("alerts") or {}).get("sent", {})

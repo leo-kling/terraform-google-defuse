@@ -245,6 +245,7 @@ def full_settings(**overrides: Any) -> install.Settings:
         api_calls_limit=100_000,
         api_calls_window_hours=2,
         api_calls_action="KILL",
+        ai_review=True,
         kept={"billing_account": "0123AB-4567CD-89EF01", "anti_burst_enabled": False, "x": 1},
     )
     for key, value in overrides.items():
@@ -485,7 +486,16 @@ def test_explain() -> None:
 def test_scripted_run_enables_apis_writes_tfvars_and_deploys(tmp_path: Path) -> None:
     google, runner = FakeGoogle(), FakeRunner()
     env = make_env(tmp_path, google, runner)
-    argv = all_flags("--region", "europe-west1", "--rolling-limit", "5", "--api-calls-limit", "1e3")
+    argv = all_flags(
+        "--region",
+        "europe-west1",
+        "--rolling-limit",
+        "5",
+        "--ai-review",
+        "on",
+        "--api-calls-limit",
+        "1e3",
+    )
     with pytest.raises(SystemExit):  # 1e3 is not a whole number of calls
         install.main(argv, env)
     argv[-1] = "1000"
@@ -509,6 +519,7 @@ def test_scripted_run_enables_apis_writes_tfvars_and_deploys(tmp_path: Path) -> 
         "api_calls_limit": 1000,
         "api_calls_window_hours": 1,
         "api_calls_action": "ALERT",
+        "ai_review_enabled": True,
     }
     assert "(EUR)" in env.tfvars.read_text()
     assert runner.ran("tofu") == install.tofu_commands(yes=True)
@@ -533,7 +544,7 @@ def test_rerun_without_flags_reuses_the_existing_tfvars(tmp_path: Path) -> None:
     previous = (
         f'project_id = "{PROJECT}"\nmonthly_budget = 5\naction = "NONE"\n'
         'alert_emails = ["old@example.com"]\nanti_burst_rolling_limit = 1\n'
-        'billing_account = "0123AB-4567CD-89EF01"\n'
+        'billing_account = "0123AB-4567CD-89EF01"\nai_review_enabled = true\n'
     )
     env.tfvars.write_text(previous)
     assert install.main(["--yes", "--no-apply", "--budget", "8"], env) == 0
@@ -546,6 +557,7 @@ def test_rerun_without_flags_reuses_the_existing_tfvars(tmp_path: Path) -> None:
         "billing_account": "0123AB-4567CD-89EF01",
         "anti_burst_rolling_limit": 1,
         "anti_burst_rolling_hours": 24,
+        "ai_review_enabled": True,
     }
     assert not any("batchEnable" in url for url in google.urls())
 
@@ -621,6 +633,7 @@ def test_interactive_run(tmp_path: Path) -> None:
         ("text", None),  # 100000
         ("text", None),  # 1 hour
         ("select", "KILL"),
+        ("confirm", False),  # no Gemini review
         ("confirm", False),  # don't deploy now
     )
     env = make_env(tmp_path, google, runner, prompter, interactive=True)
@@ -664,6 +677,8 @@ def test_interactive_flags_skip_their_questions(tmp_path: Path) -> None:
         "--rolling-limit",
         "off",
         "--api-calls-limit",
+        "off",
+        "--ai-review",
         "off",
     ]
     prompter.answers.insert(0, ("confirm", True))  # enable APIs

@@ -36,6 +36,9 @@ class Settings:
     api_calls_limit: float | None = None
     api_calls_window_hours: float = 1.0
     api_calls_action: ApiCallsAction = ApiCallsAction.ALERT
+    # Optional daily review of the usage by Gemini (advice only, never acts).
+    ai_review: bool = False
+    ai_review_model: str = "gemini-3.8-flash"
     firestore_database: str = "defuse"
     catalog_refresh_hours: float = 6.0
     budget_id: str = ""  # only notifications from this budget are trusted
@@ -97,6 +100,8 @@ class Settings:
             api_calls_action=choice(
                 "DEFUSE_API_CALLS_ACTION", ApiCallsAction, ApiCallsAction.ALERT
             ),
+            ai_review=env.get("DEFUSE_AI_REVIEW", "").strip().lower() == "on",
+            ai_review_model=env.get("DEFUSE_AI_REVIEW_MODEL", "").strip() or "gemini-3.8-flash",
             firestore_database=env.get("DEFUSE_FIRESTORE_DATABASE", "").strip() or "defuse",
             catalog_refresh_hours=number("DEFUSE_CATALOG_REFRESH_HOURS", 6.0),
             budget_id=env.get("DEFUSE_BUDGET_ID", "").strip(),

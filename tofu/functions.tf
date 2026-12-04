@@ -183,6 +183,33 @@ resource "google_cloud_scheduler_job" "anti_burst" {
   depends_on = [time_sleep.anti_burst_invoker_propagation]
 }
 
+# Same function, once a day, with {"task": "review"}: the Gemini review.
+resource "google_cloud_scheduler_job" "ai_review" {
+  count = local.ai_review ? 1 : 0
+
+  project          = var.project_id
+  region           = var.region
+  name             = "defuse-ai-review"
+  description      = "Triggers the daily Defuse review by Gemini (advice only)."
+  schedule         = var.ai_review_schedule
+  time_zone        = "Etc/UTC"
+  attempt_deadline = "320s"
+
+  http_target {
+    http_method = "POST"
+    uri         = google_cloudfunctions2_function.anti_burst[0].service_config[0].uri
+    body        = base64encode(jsonencode({ task = "review" }))
+    headers     = { "Content-Type" = "application/json" }
+
+    oidc_token {
+      service_account_email = google_service_account.runtime.email
+      audience              = google_cloudfunctions2_function.anti_burst[0].service_config[0].uri
+    }
+  }
+
+  depends_on = [time_sleep.anti_burst_invoker_propagation]
+}
+
 # The invoker grant takes about a minute to apply: without this wait, the
 # first scheduled call right after a deploy fails with a 403 and an error e-mail.
 resource "time_sleep" "anti_burst_invoker_propagation" {

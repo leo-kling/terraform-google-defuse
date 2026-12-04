@@ -75,3 +75,9 @@ variable "api_calls_action" {
   type        = string
   default     = "ALERT"
 }
+
+variable "ai_review_enabled" {
+  description = "Once a day, Gemini reviews the last 8 days of usage and e-mails a warning if something looks wrong. Advice only, about a cent a day."
+  type        = bool
+  default     = false
+}

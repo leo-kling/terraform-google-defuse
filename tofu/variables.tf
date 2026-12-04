@@ -151,6 +151,29 @@ variable "api_calls_action" {
   }
 }
 
+variable "ai_review_enabled" {
+  description = "Once a day, ask Gemini (Vertex AI, in the protected project) to review the last 8 days of usage and e-mail a warning if something looks wrong. Advice only: it never triggers the kill switch. About a cent per review. Needs anti_burst_enabled."
+  type        = bool
+  default     = false
+}
+
+variable "ai_review_model" {
+  description = "Gemini model on Vertex AI used by the daily review."
+  type        = string
+  default     = "gemini-3.8-flash"
+}
+
+variable "ai_review_schedule" {
+  description = "Cron schedule (UTC) of the Gemini review."
+  type        = string
+  default     = "0 7 * * *"
+
+  validation {
+    condition     = can(regex("^\\S+(\\s+\\S+){4}$", trimspace(var.ai_review_schedule)))
+    error_message = "ai_review_schedule must be a 5-field cron expression, e.g. \"0 7 * * *\"."
+  }
+}
+
 variable "catalog_refresh_hours" {
   description = "How often, in hours, the anti-burst function refreshes its Cloud Billing Catalog price snapshot."
   type        = number

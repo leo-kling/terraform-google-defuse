@@ -99,3 +99,64 @@ def test_kill_switch_rejects_other_budgets(triggered: list[str], logs: Logs) -> 
     main.kill_switch(event({"costAmount": 99, "budgetAmount": 1}, budget_id="forged"))
     assert triggered == []
     assert "expected 'b-123'" in logs.errors[0]["message"]
+
+
+# The functions_framework decorator types the entry point for Flask requests.
+anti_burst: Any = main.anti_burst
+
+
+class Request:
+    def __init__(self, body: Any) -> None:
+        self.body = body
+
+    def get_json(self, silent: bool = False) -> Any:
+        return self.body
+
+
+@pytest.fixture
+def ran(monkeypatch: pytest.MonkeyPatch, triggered: list[str]) -> list[str]:
+    """Which job the anti_burst entry point ran: 'guard' or 'review'."""
+    calls: list[str] = []
+
+    class Stub:
+        def __init__(self, *_args: Any, **_kwargs: Any) -> None:
+            pass
+
+    class Guard(Stub):
+        def run(self, _now: datetime) -> dict[str, Any]:
+            calls.append("guard")
+            return {}
+
+    class Review(Stub):
+        def run(self, _now: datetime) -> dict[str, Any]:
+            calls.append("review")
+            return {}
+
+    for name, cls in {
+        "FirestoreStore": Stub,
+        "UsageReader": Stub,
+        "VertexGemini": Stub,
+        "AntiBurst": Guard,
+        "Reviewer": Review,
+    }.items():
+        monkeypatch.setattr(main, name, cls)
+    return calls
+
+
+def test_anti_burst_runs_the_guard_by_default(ran: list[str]) -> None:
+    anti_burst(Request(None))
+    anti_burst(Request({"task": "other"}))
+    assert ran == ["guard", "guard"]
+
+
+def test_anti_burst_runs_the_review_when_enabled(
+    ran: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DEFUSE_AI_REVIEW", "on")
+    anti_burst(Request({"task": "review"}))
+    assert ran == ["review"]
+
+
+def test_anti_burst_refuses_the_review_when_disabled(ran: list[str], logs: Logs) -> None:
+    body, status = anti_burst(Request({"task": "review"}))
+    assert (body, status, ran) == ({"review": None, "error": "disabled"}, 200, [])

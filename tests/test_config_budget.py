@@ -24,6 +24,7 @@ def test_settings_defaults() -> None:
     assert settings.firestore_database == "defuse"
     assert settings.api_calls_limit is None
     assert settings.api_calls_action is ApiCallsAction.ALERT
+    assert settings.ai_review is False
 
 
 def test_settings_threshold() -> None:
@@ -61,6 +62,14 @@ def test_settings_api_call_guard() -> None:
     assert settings.api_calls_window_hours == 6
     assert settings.api_calls_action is ApiCallsAction.KILL
     assert Settings.from_env({**ENV, "DEFUSE_API_CALLS_LIMIT": "off"}).api_calls_limit is None
+
+
+def test_settings_ai_review() -> None:
+    settings = Settings.from_env(
+        {**ENV, "DEFUSE_AI_REVIEW": "on", "DEFUSE_AI_REVIEW_MODEL": "gemini-x"}
+    )
+    assert (settings.ai_review, settings.ai_review_model) == (True, "gemini-x")
+    assert Settings.from_env({**ENV, "DEFUSE_AI_REVIEW": "off"}).ai_review is False
 
 
 @pytest.mark.parametrize(

@@ -15,12 +15,20 @@ BILLING_TZ = ZoneInfo("America/Los_Angeles")
 # Requests to every Google API, per consumer project (the metric behind the
 # "APIs & Services" dashboard).
 API_CALLS_METRIC = "serviceruntime.googleapis.com/api/request_count"
+API_CALLS_FILTER = f'metric.type = "{API_CALLS_METRIC}" AND resource.type = "consumed_api"'
+API_CALLS_GROUP_BY = ("resource.label.service",)
 
 
 @dataclass(frozen=True, slots=True)
 class Series:
     labels: dict[str, str]
     total: float  # base units: ops, bytes, tokens...
+
+
+@dataclass(frozen=True, slots=True)
+class DailySeries:
+    labels: dict[str, str]
+    days: list[float]  # days[0]: the last 24 hours, days[1]: the 24 hours before...
 
 
 class MetricClient(Protocol):
@@ -45,10 +53,7 @@ class UsageReader:
 
     def between(self, family: Family, start: datetime, now: datetime) -> list[Series]:
         """Total usage per series from `start` to `now`."""
-        metric_filter = f'metric.type = "{family.metric}"'
-        if family.metric_filter:
-            metric_filter += f" AND {family.metric_filter}"
-        return self._sum(metric_filter, family.group_by, start, now)
+        return self._sum(_family_filter(family), family.group_by, start, now)
 
     def api_calls(self, start: datetime, now: datetime) -> list[Series]:
         """Google API requests made in the project from `start` to `now`, per API.
@@ -56,30 +61,59 @@ class UsageReader:
         Every call counts, whoever makes it (users, service accounts, API keys,
         Defuse itself), including APIs Defuse cannot price.
         """
-        return self._sum(
-            f'metric.type = "{API_CALLS_METRIC}" AND resource.type = "consumed_api"',
-            ("resource.label.service",),
-            start,
-            now,
-        )
+        return self._sum(API_CALLS_FILTER, API_CALLS_GROUP_BY, start, now)
+
+    def daily(self, family: Family, days: int, now: datetime) -> list[DailySeries]:
+        """Usage per series for each of the last `days` periods of 24 hours."""
+        return self._daily(_family_filter(family), family.group_by, days, now)
+
+    def daily_api_calls(self, days: int, now: datetime) -> list[DailySeries]:
+        return self._daily(API_CALLS_FILTER, API_CALLS_GROUP_BY, days, now)
+
+    def _daily(
+        self, metric_filter: str, group_by: Sequence[str], days: int, now: datetime
+    ) -> list[DailySeries]:
+        day = timedelta(days=1)
+        out = []
+        for ts in self._query(metric_filter, group_by, now - days * day, now, day):
+            totals = [0.0] * days
+            for point in ts.points:
+                # Buckets end at now, now - 1 day...: the age gives the index.
+                age = int((now - point.interval.end_time) / day)
+                if 0 <= age < days:
+                    totals[age] += _value(point)
+            out.append(DailySeries(labels=_labels(ts), days=totals))
+        return out
 
     def _sum(
         self, metric_filter: str, group_by: Sequence[str], start: datetime, now: datetime
     ) -> list[Series]:
+        # One bucket covering the whole window: shorter buckets are aligned on
+        # end_time and would spill before `start`.
+        period = timedelta(seconds=max(60, math.ceil((now - start).total_seconds())))
+        return [
+            Series(labels=_labels(ts), total=sum(_value(p) for p in ts.points))
+            for ts in self._query(metric_filter, group_by, start, now, period)
+        ]
+
+    def _query(
+        self,
+        metric_filter: str,
+        group_by: Sequence[str],
+        start: datetime,
+        now: datetime,
+        period: timedelta,
+    ) -> Iterable[Any]:
         from google.cloud import monitoring_v3  # noqa: PLC0415 - keep cold starts light
 
         client = self._client or monitoring_v3.MetricServiceClient()
-        pages = client.list_time_series(
+        return client.list_time_series(
             request={
                 "name": f"projects/{self.project_id}",
                 "filter": metric_filter,
                 "interval": {"start_time": start, "end_time": now},
                 "aggregation": {
-                    # One bucket covering the whole window: shorter buckets are
-                    # aligned on end_time and would spill before `start`.
-                    "alignment_period": timedelta(
-                        seconds=max(60, math.ceil((now - start).total_seconds()))
-                    ),
+                    "alignment_period": period,
                     "per_series_aligner": monitoring_v3.Aggregation.Aligner.ALIGN_SUM,
                     "cross_series_reducer": monitoring_v3.Aggregation.Reducer.REDUCE_SUM,
                     "group_by_fields": list(group_by),
@@ -87,8 +121,14 @@ class UsageReader:
                 "view": monitoring_v3.ListTimeSeriesRequest.TimeSeriesView.FULL,
             }
         )
-        series = []
-        for ts in pages:
-            labels = {**dict(ts.resource.labels), **dict(ts.metric.labels)}
-            series.append(Series(labels=labels, total=sum(_value(p) for p in ts.points)))
-        return series
+
+
+def _family_filter(family: Family) -> str:
+    metric_filter = f'metric.type = "{family.metric}"'
+    if family.metric_filter:
+        metric_filter += f" AND {family.metric_filter}"
+    return metric_filter
+
+
+def _labels(ts: Any) -> dict[str, str]:
+    return {**dict(ts.resource.labels), **dict(ts.metric.labels)}

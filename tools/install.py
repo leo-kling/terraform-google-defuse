@@ -8,9 +8,10 @@
   4. pre-flight  enables cloudresourcemanager + cloudbilling (OpenTofu needs them
                  before it can even plan), checks that billing is linked, reads the
                  billing account currency
-  5. questions   budget, action, e-mails, region, optional rolling window and API
-                 call guard. Defaults come from deploy/terraform.tfvars: re-running
-                 the installer is how you change the settings
+  5. questions   budget, action, e-mails, region, optional rolling window, API
+                 call guard and daily Gemini review. Defaults come from
+                 deploy/terraform.tfvars: re-running the installer is how you
+                 change the settings
   6. tfvars      writes deploy/terraform.tfvars (the previous one is kept as .bak)
   7. deploy      summary, then `tofu init` and `tofu apply` (OpenTofu shows its plan
                  and asks for "yes")
@@ -22,7 +23,7 @@ Usage: mise run install [--project ID] [--budget 50] [--action DISABLE_BILLING|S
          [--emails me@example.com,you@example.com] [--region europe-west1]
          [--rolling-limit 5|off] [--rolling-hours 24]
          [--api-calls-limit 100000|off] [--api-calls-window-hours 1]
-         [--api-calls-action ALERT|KILL] [--yes] [--no-apply]
+         [--api-calls-action ALERT|KILL] [--ai-review on|off] [--yes] [--no-apply]
   --no-apply  write deploy/terraform.tfvars and stop (deploy later: mise run deploy)
 """
 
@@ -104,6 +105,7 @@ VARIABLES = (
     "api_calls_limit",
     "api_calls_window_hours",
     "api_calls_action",
+    "ai_review_enabled",
 )
 REQUIRED = ("project_id", "monthly_budget", "alert_emails")
 DEFAULTS: dict[str, Any] = {
@@ -116,6 +118,7 @@ DEFAULTS: dict[str, Any] = {
     "api_calls_limit": None,
     "api_calls_window_hours": 1,
     "api_calls_action": "ALERT",
+    "ai_review_enabled": False,
 }
 # Not asked: kept as they are in the previous file.
 NOT_ASKED = ("billing_account", "anti_burst_enabled")
@@ -249,6 +252,11 @@ def comments(values: dict[str, Any], currency: str) -> list[tuple[tuple[str, ...
             " api_calls_window_hours, every service included (even the ones Defuse cannot"
             " price, like the Gemini API or Maps). ALERT e-mails, KILL runs the action.",
         ),
+        (
+            ("ai_review_enabled",),
+            "Daily review by Gemini: e-mails a warning if the last 8 days look wrong."
+            " Advice only, it never cuts billing.",
+        ),
     ]
 
 
@@ -370,6 +378,8 @@ def prefill_from(existing: dict[str, Any]) -> dict[str, Any]:
             continue
         if value is not None:
             found[key] = value
+    if isinstance(existing.get("ai_review_enabled"), bool):
+        found["ai_review_enabled"] = existing["ai_review_enabled"]
     return found
 
 
@@ -388,6 +398,7 @@ class Settings:
     api_calls_limit: int | None = None
     api_calls_window_hours: float = 1
     api_calls_action: str = "ALERT"
+    ai_review: bool = False
     # Not asked (billing_account, anti_burst_enabled, variables added by hand):
     # written back as they were.
     kept: dict[str, Any] = field(default_factory=dict)
@@ -410,6 +421,7 @@ def tfvars_values(settings: Settings) -> dict[str, Any]:
         values["api_calls_limit"] = settings.api_calls_limit
         values["api_calls_window_hours"] = settings.api_calls_window_hours
         values["api_calls_action"] = settings.api_calls_action
+    values["ai_review_enabled"] = settings.ai_review
     # A guard that is on is written whole, even when its window keeps the default.
     shown = {*REQUIRED, *(k for k in values if k.startswith(("anti_burst_rolling", "api_calls")))}
     ordered = {
@@ -876,6 +888,7 @@ class Installer:
 
         rolling_limit, rolling_hours = self.ask_rolling(prefill, budget, currency, text)
         calls_limit, calls_hours, calls_action = self.ask_api_calls(prefill, action, text)
+        ai_review = self.ask_ai_review(prefill)
         return Settings(
             project_id=project,
             monthly_budget=budget,
@@ -887,6 +900,7 @@ class Installer:
             api_calls_limit=calls_limit,
             api_calls_window_hours=calls_hours,
             api_calls_action=calls_action,
+            ai_review=ai_review,
             kept=kept,
         )
 
@@ -990,6 +1004,19 @@ class Installer:
             kind = prompter.select("When the API call limit is reached:", choices, kind)
         return limit, hours, kind
 
+    def ask_ai_review(self, prefill: dict[str, Any]) -> bool:
+        current: bool = prefill.get("ai_review_enabled", DEFAULTS["ai_review_enabled"])
+        if self.args.ai_review is not None:
+            return bool(self.args.ai_review == "on")
+        if not self.env.interactive:
+            return current
+        console.print(
+            "\n[bold]Gemini review[/] (optional): once a day, Gemini on Vertex AI (in this"
+            " project) reads the last 8 days of usage and e-mails you if something looks wrong,"
+            " even below the limits. Advice only: it never cuts billing. About a cent a day."
+        )
+        return self.env.prompter.confirm("Enable the daily Gemini review?", current)
+
     # Write and deploy --------------------------------------------------------------
 
     def write(self, text: str) -> None:
@@ -1057,6 +1084,7 @@ def summary(settings: Settings, billing: Billing) -> Panel:
             if settings.api_calls_limit is not None
             else "[dim]off[/]",
         ),
+        ("Gemini review", "daily" if settings.ai_review else "[dim]off[/]"),
         ("Cost of Defuse", "usually nothing, or a few cents a month"),
     ]
     table = Table.grid(padding=(0, 2))
@@ -1157,6 +1185,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     add("--api-calls-limit", type=flag(parse_calls, can_be_off=True), help="calls, or off")
     add("--api-calls-window-hours", type=flag(parse_hours), help="default 1")
     add("--api-calls-action", type=flag(parse_api_calls_action), help="ALERT (default) or KILL")
+    add("--ai-review", choices=["on", "off"], help="daily review by Gemini (default off)")
     add("--yes", "-y", action="store_true", help="skip confirmations (and OpenTofu's)")
     add("--no-apply", action="store_true", help="only write deploy/terraform.tfvars")
     return parser.parse_args(argv)

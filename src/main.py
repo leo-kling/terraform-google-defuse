@@ -9,6 +9,7 @@ from defuse import budget, log
 from defuse.anti_burst import AntiBurst
 from defuse.config import Settings
 from defuse.kill_switch import KillSwitch
+from defuse.review import Reviewer, VertexGemini
 from defuse.state import FirestoreStore, State
 from defuse.usage import UsageReader, billing_month_start
 
@@ -52,13 +53,30 @@ def kill_switch(cloud_event: Any) -> None:
 
 
 @functions_framework.http
-def anti_burst(_request: Any) -> tuple[dict[str, Any], int]:
-    """Called every 5 minutes by Cloud Scheduler (authenticated, never public)."""
+def anti_burst(request: Any) -> tuple[dict[str, Any], int]:
+    """Called by Cloud Scheduler (authenticated, never public): every 5 minutes
+    for the guard, and once a day with {"task": "review"} for the Gemini review."""
     settings = Settings.from_env()
+    state = State(FirestoreStore(settings.project_id, settings.firestore_database))
+    usage = UsageReader(settings.project_id)
     guard = AntiBurst(
         settings=settings,
-        state=State(FirestoreStore(settings.project_id, settings.firestore_database)),
-        usage=UsageReader(settings.project_id),
+        state=state,
+        usage=usage,
         kill_switch=KillSwitch(settings.project_id, settings.action),
     )
-    return guard.run(datetime.now(UTC)), 200
+    now = datetime.now(UTC)
+    body = request.get_json(silent=True) if request is not None else None
+    if isinstance(body, dict) and body.get("task") == "review":
+        if not settings.ai_review:
+            log.warning("Gemini review requested but not enabled (ai_review_enabled).")
+            return {"review": None, "error": "disabled"}, 200
+        reviewer = Reviewer(
+            settings=settings,
+            guard=guard,
+            usage=usage,
+            state=state,
+            gemini=VertexGemini(settings.project_id, settings.ai_review_model),
+        )
+        return reviewer.run(now), 200
+    return guard.run(now), 200

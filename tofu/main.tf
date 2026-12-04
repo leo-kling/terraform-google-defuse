@@ -25,6 +25,8 @@ locals {
     DEFUSE_API_CALLS_LIMIT            = var.api_calls_limit == null ? "off" : tostring(var.api_calls_limit)
     DEFUSE_API_CALLS_WINDOW_HOURS     = tostring(var.api_calls_window_hours)
     DEFUSE_API_CALLS_ACTION           = var.api_calls_action
+    DEFUSE_AI_REVIEW                  = local.ai_review ? "on" : "off"
+    DEFUSE_AI_REVIEW_MODEL            = var.ai_review_model
     DEFUSE_FIRESTORE_DATABASE         = google_firestore_database.state.name
     # billingAccounts/A/budgets/B -> B. The kill switch ignores messages from
     # any other budget, so publishing to the topic is not enough to trigger it.
@@ -33,13 +35,22 @@ locals {
     LOG_LEVEL                    = var.log_level
   }
 
-  services = toset([
+  # The review runs in the anti-burst function.
+  ai_review = var.ai_review_enabled && var.anti_burst_enabled
+
+  # Needed by the project and billing account lookups below. Kept apart so
+  # that enabling another API (say, aiplatform for the Gemini review) does not
+  # defer those lookups to apply time, which would replace the budget.
+  bootstrap_services = toset([
+    "cloudbilling.googleapis.com",
+    "cloudresourcemanager.googleapis.com",
+  ])
+
+  services = toset(concat(local.ai_review ? ["aiplatform.googleapis.com"] : [], [
     "artifactregistry.googleapis.com",
     "billingbudgets.googleapis.com",
-    "cloudbilling.googleapis.com",
     "cloudbuild.googleapis.com",
     "cloudfunctions.googleapis.com",
-    "cloudresourcemanager.googleapis.com",
     "cloudscheduler.googleapis.com",
     "eventarc.googleapis.com",
     "firestore.googleapis.com",
@@ -49,10 +60,28 @@ locals {
     "pubsub.googleapis.com",
     "run.googleapis.com",
     "storage.googleapis.com",
-  ])
+  ]))
 }
 
 # --- APIs -------------------------------------------------------------------
+
+resource "google_project_service" "bootstrap" {
+  for_each = local.bootstrap_services
+
+  project            = var.project_id
+  service            = each.value
+  disable_on_destroy = false
+}
+
+moved {
+  from = google_project_service.this["cloudbilling.googleapis.com"]
+  to   = google_project_service.bootstrap["cloudbilling.googleapis.com"]
+}
+
+moved {
+  from = google_project_service.this["cloudresourcemanager.googleapis.com"]
+  to   = google_project_service.bootstrap["cloudresourcemanager.googleapis.com"]
+}
 
 resource "google_project_service" "this" {
   for_each = local.services
@@ -63,6 +92,9 @@ resource "google_project_service" "this" {
   # Other workloads in the project may rely on these APIs: removing Defuse
   # must not break them.
   disable_on_destroy = false
+
+  # Enabling an API goes through Cloud Resource Manager first.
+  depends_on = [google_project_service.bootstrap]
 }
 
 # --- Project lookups --------------------------------------------------------
@@ -72,7 +104,7 @@ resource "google_project_service" "this" {
 data "google_project" "this" {
   project_id = var.project_id
 
-  depends_on = [google_project_service.this]
+  depends_on = [google_project_service.bootstrap]
 }
 
 data "google_billing_account" "this" {
@@ -81,7 +113,7 @@ data "google_billing_account" "this" {
   # Listing every project of the account needs extra permissions and is unused.
   lookup_projects = false
 
-  depends_on = [google_project_service.this]
+  depends_on = [google_project_service.bootstrap]
 
   lifecycle {
     precondition {

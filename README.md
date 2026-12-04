@@ -9,7 +9,7 @@
 *No Billing Bomb*: a kill switch for Google Cloud projects. When spend reaches your budget, NoBBomb cuts billing (or shuts the project down) on its own.
 
 > [!NOTE]
-> **Rewritten with AI.** Version 2 was rebuilt from scratch with an AI coding assistant (Claude Code). I steered and reviewed every change, but I'll be straightforward: on this project, the AI writes better code than I do. That is why it did the rewrite. Judge the code on its merits: it is all here, tested and readable.
+> **Rewritten with AI.** Version 2 was rebuilt from scratch with an AI coding assistant (Claude Code). I steered and reviewed every change, but I'll be straightforward: on this project, the AI writes better code than I do. That is why it did the rewrite. Judge the code on its merits: it is all here, tested and readable. The AI did not replace the slow part, though: about a hundred hours spent working out how GCP billing actually behaves (delays, SKUs, metrics). The code is built on that groundwork.
 
 ## Why
 

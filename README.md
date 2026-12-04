@@ -70,6 +70,18 @@ module "nobbomb" {
 }
 ```
 
+**Several projects?** Use one module instance per project. Each one gets its own budget, anti-burst and kill switch:
+
+```hcl
+module "nobbomb" {
+  source         = "git::https://github.com/leo-kling/NoBBomb.git//tofu?ref=v2.0.0"
+  for_each       = { "project-a" = 50, "project-b" = 20 }
+  project_id     = each.key
+  monthly_budget = each.value
+  alert_emails   = ["me@example.com"]
+}
+```
+
 **Upgrading from v1?** Run `mise destroy` from your v1 checkout first: v2 reuses the `nobbomb-kill-switch` name.
 
 ## Configuration

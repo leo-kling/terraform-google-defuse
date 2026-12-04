@@ -1,0 +1,176 @@
+# --- Source -----------------------------------------------------------------
+
+data "archive_file" "source" {
+  type        = "zip"
+  source_dir  = "${path.module}/../src"
+  output_path = "${path.root}/.terraform/tmp/nobbomb-src.zip"
+  # Fixed mode so the hash (and therefore redeploys) does not depend on the
+  # checkout's umask or OS.
+  output_file_mode = "0644"
+
+  excludes = [
+    "**/__pycache__",
+    "**/__pycache__/**",
+    "**/*.pyc",
+    "**/.pytest_cache",
+    "**/.pytest_cache/**",
+  ]
+}
+
+resource "random_id" "source_bucket" {
+  byte_length = 4
+}
+
+resource "google_storage_bucket" "source" {
+  project                     = var.project_id
+  name                        = "${var.project_id}-nobbomb-src-${random_id.source_bucket.hex}"
+  location                    = var.region
+  uniform_bucket_level_access = true
+  public_access_prevention    = "enforced"
+  # Holds only build artifacts derived from the repo: safe to wipe on destroy.
+  force_destroy = true
+  labels        = local.labels
+
+  depends_on = [google_project_service.this]
+}
+
+# The content hash in the object name makes any source change roll out a new
+# revision of both functions.
+resource "google_storage_bucket_object" "source" {
+  bucket = google_storage_bucket.source.name
+  name   = "nobbomb-src-${data.archive_file.source.output_md5}.zip"
+  source = data.archive_file.source.output_path
+}
+
+# --- Kill switch ------------------------------------------------------------
+
+resource "google_cloudfunctions2_function" "kill_switch" {
+  project     = var.project_id
+  location    = var.region
+  name        = local.kill_switch_name
+  description = "Disables billing or shuts down ${var.project_id} when the budget is reached."
+  labels      = local.labels
+
+  build_config {
+    runtime         = "python314"
+    entry_point     = "kill_switch"
+    service_account = google_service_account.build.id
+
+    source {
+      storage_source {
+        bucket = google_storage_bucket.source.name
+        object = google_storage_bucket_object.source.name
+      }
+    }
+  }
+
+  service_config {
+    service_account_email = google_service_account.runtime.email
+    # Only Eventarc (Pub/Sub push from this project) ever calls it.
+    ingress_settings = "ALLOW_INTERNAL_ONLY"
+    # A single instance serialises kill attempts.
+    max_instance_count    = 1
+    available_memory      = "256M"
+    timeout_seconds       = 300
+    environment_variables = local.function_env
+  }
+
+  event_trigger {
+    event_type            = "google.cloud.pubsub.topic.v1.messagePublished"
+    pubsub_topic          = google_pubsub_topic.budget.id
+    service_account_email = google_service_account.runtime.email
+    # A failed kill must be retried, otherwise spend keeps running until the
+    # next budget notification.
+    retry_policy = "RETRY_POLICY_RETRY"
+  }
+
+  depends_on = [time_sleep.iam_propagation]
+}
+
+# Lets the Eventarc trigger push budget events to the function.
+resource "google_cloud_run_v2_service_iam_member" "kill_switch_invoker" {
+  project  = var.project_id
+  location = var.region
+  name     = google_cloudfunctions2_function.kill_switch.service_config[0].service
+  role     = "roles/run.invoker"
+  member   = google_service_account.runtime.member
+}
+
+# --- Anti-burst -------------------------------------------------------------
+
+resource "google_cloudfunctions2_function" "anti_burst" {
+  count = var.anti_burst_enabled ? 1 : 0
+
+  project     = var.project_id
+  location    = var.region
+  name        = local.anti_burst_name
+  description = "Estimates month-to-date spend from usage metrics and triggers the kill switch early."
+  labels      = local.labels
+
+  build_config {
+    runtime         = "python314"
+    entry_point     = "anti_burst"
+    service_account = google_service_account.build.id
+
+    source {
+      storage_source {
+        bucket = google_storage_bucket.source.name
+        object = google_storage_bucket_object.source.name
+      }
+    }
+  }
+
+  service_config {
+    service_account_email = google_service_account.runtime.email
+    # Cloud Scheduler calls from outside the VPC, so ingress must be open;
+    # authentication is still required (no allUsers invoker binding).
+    ingress_settings      = "ALLOW_ALL"
+    max_instance_count    = 1
+    available_memory      = "512M"
+    timeout_seconds       = 300
+    environment_variables = local.function_env
+  }
+
+  depends_on = [time_sleep.iam_propagation]
+}
+
+# Lets the scheduler job (OIDC token of the runtime SA) call the function.
+resource "google_cloud_run_v2_service_iam_member" "anti_burst_invoker" {
+  count = var.anti_burst_enabled ? 1 : 0
+
+  project  = var.project_id
+  location = var.region
+  name     = google_cloudfunctions2_function.anti_burst[0].service_config[0].service
+  role     = "roles/run.invoker"
+  member   = google_service_account.runtime.member
+}
+
+resource "google_cloud_scheduler_job" "anti_burst" {
+  count = var.anti_burst_enabled ? 1 : 0
+
+  project          = var.project_id
+  region           = var.region
+  name             = local.anti_burst_name
+  description      = "Triggers the NoBBomb anti-burst check."
+  schedule         = var.anti_burst_schedule
+  time_zone        = "Etc/UTC"
+  attempt_deadline = "320s"
+
+  # The next tick is never more than a few minutes away; retrying would only
+  # pile up overlapping runs.
+  retry_config {
+    retry_count = 0
+  }
+
+  http_target {
+    http_method = "POST"
+    uri         = google_cloudfunctions2_function.anti_burst[0].service_config[0].uri
+
+    oidc_token {
+      service_account_email = google_service_account.runtime.email
+      audience              = google_cloudfunctions2_function.anti_burst[0].service_config[0].uri
+    }
+  }
+
+  depends_on = [google_cloud_run_v2_service_iam_member.anti_burst_invoker]
+}

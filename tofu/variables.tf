@@ -1,0 +1,155 @@
+variable "project_id" {
+  description = "ID of the project to protect. NoBBomb is deployed into this project and watches its spend only."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9-]{4,28}[a-z0-9]$", var.project_id))
+    error_message = "project_id must be a valid GCP project ID (6-30 chars, lowercase letters, digits and hyphens)."
+  }
+}
+
+variable "region" {
+  description = "Region for the functions, the scheduler job and the source bucket."
+  type        = string
+  default     = "us-central1"
+
+  validation {
+    condition     = can(regex("^[a-z]+-[a-z]+[0-9]+$", var.region))
+    error_message = "region must look like a GCP region, e.g. us-central1 or europe-west1."
+  }
+}
+
+variable "monthly_budget" {
+  description = "Monthly budget for the project, in the billing account currency. Reaching it triggers the kill switch."
+  type        = number
+
+  validation {
+    condition     = var.monthly_budget > 0
+    error_message = "monthly_budget must be greater than 0."
+  }
+}
+
+variable "action" {
+  description = "What the kill switch does when the budget is reached: DISABLE_BILLING (unlink the billing account), SHUTDOWN (delete the project) or NONE (alert only)."
+  type        = string
+  default     = "DISABLE_BILLING"
+
+  validation {
+    condition     = contains(["DISABLE_BILLING", "SHUTDOWN", "NONE"], var.action)
+    error_message = "action must be one of DISABLE_BILLING, SHUTDOWN or NONE."
+  }
+}
+
+variable "billing_account" {
+  description = "Billing account ID (XXXXXX-XXXXXX-XXXXXX) that pays for the project. Defaults to the account currently linked to the project."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.billing_account == null || can(regex("^[0-9A-F]{6}-[0-9A-F]{6}-[0-9A-F]{6}$", var.billing_account))
+    error_message = "billing_account must be a billing account ID like 012345-6789AB-CDEF01 (without the billingAccounts/ prefix)."
+  }
+}
+
+variable "alert_emails" {
+  description = "E-mail addresses notified by the NoBBomb alert policy and the budget. Empty means no alert policy (billing admins still get the budget e-mails)."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for e in var.alert_emails : can(regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", e))])
+    error_message = "Every entry of alert_emails must be an e-mail address."
+  }
+
+  # Budgets accept at most 5 monitoring notification channels.
+  validation {
+    condition     = length(var.alert_emails) <= 5
+    error_message = "alert_emails can contain at most 5 addresses (Cloud Billing budget limit)."
+  }
+}
+
+variable "anti_burst_enabled" {
+  description = "Deploy the anti-burst function and its scheduler job, which estimate spend from usage metrics to react faster than budget notifications."
+  type        = bool
+  default     = true
+}
+
+variable "anti_burst_schedule" {
+  description = "Cron schedule (UTC) of the anti-burst check."
+  type        = string
+  default     = "*/5 * * * *"
+
+  validation {
+    condition     = can(regex("^\\S+(\\s+\\S+){4}$", trimspace(var.anti_burst_schedule)))
+    error_message = "anti_burst_schedule must be a 5-field cron expression, e.g. \"*/5 * * * *\"."
+  }
+}
+
+variable "anti_burst_threshold_percent" {
+  description = "Percentage of monthly_budget at which the anti-burst estimate triggers the kill switch."
+  type        = number
+  default     = 100
+
+  validation {
+    condition     = var.anti_burst_threshold_percent >= 1 && var.anti_burst_threshold_percent <= 1000
+    error_message = "anti_burst_threshold_percent must be between 1 and 1000."
+  }
+}
+
+variable "catalog_refresh_hours" {
+  description = "How often, in hours, the anti-burst function refreshes its Cloud Billing Catalog price snapshot."
+  type        = number
+  default     = 6
+
+  validation {
+    condition     = var.catalog_refresh_hours >= 1 && var.catalog_refresh_hours <= 168
+    error_message = "catalog_refresh_hours must be between 1 and 168."
+  }
+}
+
+variable "firestore_database" {
+  description = "Name of the dedicated Firestore database created for NoBBomb state. The project's (default) database is never touched."
+  type        = string
+  default     = "nobbomb"
+
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9-]{2,61}[a-z0-9]$", var.firestore_database))
+    error_message = "firestore_database must be 4-63 chars of lowercase letters, digits and hyphens, starting with a letter (and cannot be (default))."
+  }
+}
+
+variable "firestore_location" {
+  description = "Firestore location (https://cloud.google.com/firestore/docs/locations). Defaults to var.region, which must then be a Firestore location."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.firestore_location == null || can(regex("^[a-z0-9-]+$", var.firestore_location))
+    error_message = "firestore_location must be a Firestore location ID such as us-central1, europe-west1, nam5 or eur3."
+  }
+}
+
+variable "log_level" {
+  description = "Log level of the functions."
+  type        = string
+  default     = "INFO"
+
+  validation {
+    condition     = contains(["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"], var.log_level)
+    error_message = "log_level must be one of DEBUG, INFO, WARNING, ERROR or CRITICAL."
+  }
+}
+
+variable "labels" {
+  description = "Labels added to every NoBBomb resource that supports them."
+  type        = map(string)
+  default     = {}
+
+  validation {
+    condition = alltrue([
+      for k, v in var.labels :
+      can(regex("^[a-z][a-z0-9_-]{0,62}$", k)) && can(regex("^[a-z0-9_-]{0,63}$", v))
+    ])
+    error_message = "labels must follow GCP label rules: lowercase keys starting with a letter, lowercase values, at most 63 chars."
+  }
+}

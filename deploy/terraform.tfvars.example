@@ -1,0 +1,22 @@
+# Copy to terraform.tfvars and adjust.
+
+# Project to protect (required).
+project_id = "my-project-id"
+
+# Monthly budget in the billing account currency (required).
+monthly_budget = 50
+
+# DISABLE_BILLING unlinks the billing account (resources stop, data is kept),
+# SHUTDOWN deletes the project (recoverable for 30 days), NONE only alerts.
+action = "DISABLE_BILLING"
+
+# Who gets NoBBomb alerts (max 5). Billing admins always get budget e-mails.
+alert_emails = ["me@example.com"]
+
+# region = "us-central1"
+
+# Only needed if the project has no billing account linked yet.
+# billing_account = "012345-6789AB-CDEF01"
+
+# Disable the 5-minute usage-based estimate (budget notifications only).
+# anti_burst_enabled = false

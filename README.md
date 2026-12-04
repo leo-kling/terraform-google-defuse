@@ -142,9 +142,15 @@ Usually nothing, or a few cents a month: two small functions, one scheduler job,
 ## After the kill switch fired
 
 1. Find and fix the cause. The alert e-mail points to the logs.
-2. Raise `monthly_budget` (or the anti-burst limits) above what was already spent this month, and pause the check: `gcloud scheduler jobs pause nobbomb-anti-burst --location=REGION`. Otherwise NoBBomb cuts billing again within minutes.
-3. Re-link the billing account in the console. With `SHUTDOWN`, first restore the project from [pending deletion](https://console.cloud.google.com/cloud-resource-manager?pendingDeletion=true).
-4. Run `mise run deploy`. It applies the new limits and resumes the check. Until billing is re-linked, it refuses to run.
+2. In `terraform.tfvars`, raise `monthly_budget` (or the anti-burst limits) above what was already spent. Otherwise NoBBomb cuts billing again within minutes.
+3. With `SHUTDOWN`, first restore the project from [pending deletion](https://console.cloud.google.com/cloud-resource-manager?pendingDeletion=true).
+4. Re-link billing, pause the check right away (it still runs with the old limits), then deploy the new ones, which also resumes the check:
+   ```bash
+   gcloud billing projects link PROJECT --billing-account=ACCOUNT
+   gcloud scheduler jobs pause nobbomb-anti-burst --project=PROJECT --location=REGION
+   mise run deploy
+   ```
+   While billing is unlinked, NoBBomb is stopped too (Cloud Run and Cloud Scheduler need billing), and `mise run deploy` refuses to run.
 
 To remove NoBBomb instead while billing is unlinked, set `billing_account` in `terraform.tfvars` before `mise run destroy`.
 

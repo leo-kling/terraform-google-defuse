@@ -88,12 +88,12 @@ The installer asks five questions (project, budget, action, e-mails, region), of
 
 Remove it with `mise run destroy`. It leaves the `gcf-artifacts` repository and the `gcf-v2-sources-*` bucket, which Google creates for all Cloud Run functions of the project: delete them by hand if Defuse was your only function.
 
-**Already using OpenTofu/Terraform?** Use the module from the [OpenTofu](https://search.opentofu.org/module/leo-kling/defuse/google) or [Terraform](https://registry.terraform.io/modules/leo-kling/defuse/google) registry. With `version = "~> 1.0"`, each `init -upgrade` (or a CI run from a clean checkout) picks up the latest 1.x: minor versions never change a default or break a configuration. Your `google` provider needs `user_project_override = true` and `billing_project` set, because the Budgets API requires a quota project. On a new project, enable `cloudresourcemanager.googleapis.com` and `cloudbilling.googleapis.com` first (on the `billing_project` too): OpenTofu needs them before it can enable the rest.
+**Already using OpenTofu/Terraform?** Use the module from the [OpenTofu](https://search.opentofu.org/module/leo-kling/defuse/google) or [Terraform](https://registry.terraform.io/modules/leo-kling/defuse/google) registry. Pin the exact version and let [Renovate](https://docs.renovatebot.com/modules/manager/terraform/) or [Dependabot](https://docs.github.com/en/code-security/dependabot/working-with-dependabot/dependabot-options-reference#package-ecosystem-) open a pull request for each release: you stay up to date, and you read what changed before it touches the kill switch. (`version = "~> 1.0"` would take every 1.x on the next `init -upgrade`, unreviewed; minor versions never change a default or break a configuration.) Your `google` provider needs `user_project_override = true` and `billing_project` set, because the Budgets API requires a quota project. On a new project, enable `cloudresourcemanager.googleapis.com` and `cloudbilling.googleapis.com` first (on the `billing_project` too): OpenTofu needs them before it can enable the rest.
 
 ```hcl
 module "defuse" {
   source         = "leo-kling/defuse/google"
-  version        = "~> 1.0"
+  version        = "1.0.0"
   project_id     = "my-project"
   monthly_budget = 50
   alert_emails   = ["me@example.com"]
@@ -105,7 +105,7 @@ module "defuse" {
 ```hcl
 module "defuse" {
   source         = "leo-kling/defuse/google"
-  version        = "~> 1.0"
+  version        = "1.0.0"
   for_each       = { "project-a" = 50, "project-b" = 20 }
   project_id     = each.key
   monthly_budget = each.value
@@ -200,7 +200,7 @@ Defuse will create them once the `google` provider supports them ([in progress](
 
 ## Updating
 
-Once a day, Defuse reads the latest release number on GitHub and e-mails you when a newer one is out (then about every 30 days until you update). It sends nothing and installs nothing: you choose when to update. Installed with `mise run install`? Run `mise run update`: it checks out the latest release, links to what changed, and deploys after you confirm. Using the module in your own code? Raise its `version`, or let `~> 1.0` pick it up. Turn the e-mail off with `update_check_enabled = false`.
+Once a day, Defuse reads the latest release number on GitHub and e-mails you when a newer one is out (then about every 30 days until you update). It sends nothing and installs nothing: you choose when to update. Installed with `mise run install`? Run `mise run update`: it checks out the latest release, links to what changed, and deploys after you confirm. Using the module in your own code? Merge the Renovate or Dependabot pull request, or raise its `version` by hand. Turn the e-mail off with `update_check_enabled = false`.
 
 ## Cost
 

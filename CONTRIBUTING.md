@@ -75,4 +75,4 @@ Branch from `main`, keep PRs focused, update `CHANGELOG.md`, and make sure `mise
 
 1. Set the version in `pyproject.toml` and `src/defuse/__init__.py` (a test checks they match), and date its `CHANGELOG.md` section.
 2. Tag `main` with `vX.Y.Z` and publish a **GitHub Release** for it: installed copies read `releases/latest` for the update notice (a bare tag is not enough), and the OpenTofu and Terraform registries pick up the tag.
-3. Semantic versioning, strictly: users take every 1.x automatically (`version = "~> 1.0"`). A minor or patch release never changes a default or breaks a configuration; anything that does is a new major version.
+3. Semantic versioning, strictly: some users take every 1.x automatically (`version = "~> 1.0"`). A minor or patch release never changes a default or breaks a configuration; anything that does is a new major version.

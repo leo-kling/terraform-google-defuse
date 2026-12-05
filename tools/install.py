@@ -407,6 +407,14 @@ def next_steps(project: str) -> list[str]:
     ]
 
 
+# A new project's budget trigger, refused while Eventarc is not ready for the project.
+EVENTARC_RETRIES = 10
+
+
+def eventarc_not_ready(errors: str) -> bool:
+    return "Validation failed for trigger" in errors and "permission to use project" in errors
+
+
 FAILURE_HELP = [
     "Permission or 'API not enabled' errors right after enabling something: Google takes"
     " a minute to propagate them. Wait a minute and run `mise run setup` again.",
@@ -1146,10 +1154,32 @@ class Installer:
         path.write_text(text)
         console.print(f"✔ Wrote deploy/{path.name}")
 
+    def wait_for_eventarc(self, command: list[str], code: int, errors: str) -> int:
+        """Apply again while Eventarc refuses the budget trigger of a new project.
+
+        The module waits 10 minutes for it on the first deploy, but Google sometimes
+        takes longer (measured: more than 12 minutes on 2026-12-05). The plan was
+        already approved: the retries only create what is left of it.
+        """
+        approved = ["-auto-approve", "-input=false"]
+        retry = command if "-auto-approve" in command else [*command, *approved]
+        for attempt in range(1, EVENTARC_RETRIES + 1):
+            if code == 0 or not eventarc_not_ready(errors):
+                return code
+            console.print(
+                "[yellow]Google is still setting up Eventarc on this new project.[/] Applying"
+                f" again in a minute ({attempt}/{EVENTARC_RETRIES})..."
+            )
+            self.env.sleep(60)
+            code, errors = self.env.runner(retry)
+        return code
+
     def deploy(self, project: str) -> int:
         for command in tofu_commands(self.args.yes):
             console.rule(f"[dim]$ {' '.join(command)}[/]", align="left")
-            code, _ = self.env.runner(command)
+            code, errors = self.env.runner(command)
+            if "apply" in command:
+                code = self.wait_for_eventarc(command, code, errors)
             if code != 0:
                 console.print(
                     Panel(

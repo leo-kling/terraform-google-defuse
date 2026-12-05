@@ -9,9 +9,11 @@ The deploy/terraform.tfvars format lives in tfvars.py.
 import json
 import re
 import subprocess
+import sys
+import threading
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Protocol
+from typing import IO, Any, Protocol
 
 from rich.console import Console
 
@@ -40,23 +42,40 @@ class Runner(Protocol):
 
 
 def run_command(command: list[str], *, capture: bool = False) -> tuple[int, str]:
-    """(exit code, stdout if captured). Uncaptured commands use the terminal (tofu, login)."""
+    """(exit code, output). Captured: stdout, nothing shown. Uncaptured commands use the
+    terminal (tofu, login): their stderr is shown as it comes and also returned, so that
+    a caller can tell an error it knows how to wait out (see install.eventarc_not_ready).
+    """
     try:
         if capture:
             result = subprocess.run(
                 command, cwd=ROOT, capture_output=True, text=True, timeout=60, check=False
             )
             return result.returncode, result.stdout
-        with subprocess.Popen(command, cwd=ROOT) as process:
+        errors: list[str] = []
+        with subprocess.Popen(command, cwd=ROOT, stderr=subprocess.PIPE, text=True) as process:
+            assert process.stderr is not None
+            # Prompts go to stdout, untouched: only the error stream is copied.
+            copy = threading.Thread(target=_tee, args=(process.stderr, errors), daemon=True)
+            copy.start()
             while True:
                 try:
-                    return process.wait(), ""
+                    code = process.wait()
+                    copy.join()
+                    return code, "".join(errors)
                 except KeyboardInterrupt:  # the child got it too: let it stop cleanly
                     console.print("[yellow]Waiting for it to stop cleanly...[/]")
     except FileNotFoundError:
         return 127, ""
     except subprocess.TimeoutExpired:
         return 124, ""
+
+
+def _tee(stream: IO[str], into: list[str]) -> None:
+    for line in stream:
+        sys.stderr.write(line)
+        sys.stderr.flush()
+        into.append(line)
 
 
 def tofu_commands(yes: bool) -> list[list[str]]:

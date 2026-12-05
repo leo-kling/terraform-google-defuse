@@ -105,6 +105,7 @@ class FakeRunner:
         self.codes = codes or {}
         self.account = account
         self.commands: list[list[str]] = []
+        self.failures: dict[str, list[tuple[int, str]]] = {}
 
     def __call__(self, command: list[str], *, capture: bool = False) -> tuple[int, str]:
         self.commands.append(command)
@@ -112,7 +113,10 @@ class FakeRunner:
             return 0, self.account + "\n"
         if command[:3] == ["gcloud", "auth", "login"]:
             self.account = ACCOUNT
-        return self.codes.get(" ".join(command[:3]), 0), ""
+        key = " ".join(command[:3])
+        if self.failures.get(key):  # (code, stderr) results, used up in order
+            return self.failures[key].pop(0)
+        return self.codes.get(key, 0), ""
 
     def ran(self, prefix: str) -> list[list[str]]:
         return [c for c in self.commands if " ".join(c).startswith(prefix)]
@@ -794,6 +798,46 @@ def test_tofu_failure_returns_its_code(tmp_path: Path, capsys: pytest.CaptureFix
     out = capsys.readouterr().out
     assert "OpenTofu stopped (exit 1)" in out
     assert "Wait a minute" in out
+
+
+EVENTARC_403 = (
+    "Error: Error creating function: googleapi: Error 403: Validation failed for trigger"
+    " projects/p/locations/us-central1/triggers/defuse-kill-switch-1: Caller does not have"
+    " required permission to use project p."
+)
+
+
+def test_apply_again_while_eventarc_is_not_ready(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Measured: Eventarc refused a new project's trigger for more than 12 minutes."""
+    runner = FakeRunner()
+    runner.failures["tofu -chdir=deploy apply"] = [(1, EVENTARC_403), (1, EVENTARC_403)]
+    assert install.main(all_flags(), make_env(tmp_path, runner=runner)) == 0
+    assert len(runner.ran("tofu -chdir=deploy apply")) == 3
+    out = capsys.readouterr().out
+    assert "still setting up Eventarc" in out
+    assert "(2/10)" in out
+    assert "Defuse is deployed" in out
+
+
+def test_other_apply_errors_and_endless_refusals_are_not_retried_forever(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    runner = FakeRunner()
+    runner.failures["tofu -chdir=deploy apply"] = [(1, "Error: quota exceeded")]
+    assert install.main(all_flags(), make_env(tmp_path, runner=runner)) == 1
+    assert len(runner.ran("tofu -chdir=deploy apply")) == 1
+    runner = FakeRunner()
+    runner.failures["tofu -chdir=deploy apply"] = [(1, EVENTARC_403)] * 20
+    assert install.main(all_flags(), make_env(tmp_path, runner=runner)) == 1
+    assert len(runner.ran("tofu -chdir=deploy apply")) == 1 + install.EVENTARC_RETRIES
+    assert "OpenTofu stopped (exit 1)" in capsys.readouterr().out
+
+
+def test_retries_approve_the_plan_already_approved() -> None:
+    assert install.eventarc_not_ready(EVENTARC_403)
+    assert not install.eventarc_not_ready("Error 403: Permission denied on budget")
 
 
 def test_interactive_run(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

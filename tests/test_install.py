@@ -953,7 +953,7 @@ def test_rerun_without_the_advanced_questions_keeps_and_shows_them(
     assert "API call guard        100,000 calls over 1 h: KILL" in out
     assert "Unpriced usage        KILL" in out
     assert "Notification channel  " + SLACK in out  # not listed: shown by name
-    assert "Early cut             off (anti_burst_monthly_percent = null)" in out
+    assert "Anti-burst            off (anti_burst_monthly_percent = null)" in out
     assert "update_check_enabled = false, custom = 1" in out
 
 
@@ -1266,8 +1266,10 @@ def test_summary_shows_the_early_cut() -> None:
     s = install.Settings(project_id="p", monthly_budget=0.2, alert_emails=[ACCOUNT])
     eur = "{} EUR".format
     assert install.early_cut_row(s, eur) == (
-        "when the month's estimate reaches 100% of the budget (0.2 EUR), checked every 5 minutes"
+        "acts when the month's estimate reaches 100% of the budget (0.2 EUR), checked every 5 minutes"
     )
+    s.action = "NONE"
+    assert install.early_cut_row(s, eur).startswith("alerts when")
     s.kept = {"anti_burst_monthly_percent": 50}
     assert "50% of the budget (0.1 EUR)" in install.early_cut_row(s, eur)
     s.kept = {"anti_burst_enabled": False}

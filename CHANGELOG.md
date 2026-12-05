@@ -37,7 +37,7 @@ A rewrite from scratch, and a new name. Tested end to end on five new projects: 
 
 ### Fixed
 - `mise run install` right after `gcloud projects create` no longer stops on "Caller does not have required permission to use project": Google refuses a new project for about 2 minutes, and the installer now waits.
-- The installer's summary shows the early cut (the anti-burst's share of the budget), the main protection, which it did not mention.
+- The installer's summary shows the anti-burst's month window (what acts before the budget notification, and at what amount), the main protection, which it did not mention.
 - `mise run install` refuses an ambiguous amount such as `1,000` or `1.000` instead of reading it as 1 (a kill switch at 1 instead of 1000). `12,5` still means 12.5.
 - `mise run install` stops when `deploy/terraform.tfvars` holds a value it cannot use, naming it, instead of writing the file back without it (in a terminal, it warns and asks again).
 - `monthly_budget` must be at least 0.01: below, the budget rounded to zero and never fired.

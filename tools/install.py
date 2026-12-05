@@ -1190,8 +1190,9 @@ def early_cut_row(settings: Settings, money: Callable[[float], str]) -> str:
     if percent is None:
         return "[dim]off (anti_burst_monthly_percent = null)[/]"
     limit = settings.monthly_budget * percent / 100
+    verb = "alerts" if settings.action == "NONE" else "acts"
     return (
-        f"when the month's estimate reaches {fmt_number(percent)}% of the budget"
+        f"{verb} when the month's estimate reaches {fmt_number(percent)}% of the budget"
         f" ({money(limit)}), checked every 5 minutes"
     )
 
@@ -1214,7 +1215,7 @@ def summary(settings: Settings, billing: Billing, labels: dict[str, str] | None 
         ("Alerts to", escape(", ".join(settings.alert_emails))),
         ("Notification channel", channels_row(settings, labels or {})),
         ("Region", settings.region),
-        ("Early cut", early_cut_row(settings, money)),
+        ("Anti-burst", early_cut_row(settings, money)),
         (
             "Rolling window",
             f"{money(settings.rolling_limit)} over {fmt_number(settings.rolling_hours)} h"

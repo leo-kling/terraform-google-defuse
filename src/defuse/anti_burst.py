@@ -210,7 +210,7 @@ class AntiBurst:
             seen=total,
             now=now,
             what=f"Cloud Monitoring shows no Google API call at all over the {label}, not even"
-            " Defuse's own (about 150 an hour): the API call guard is blind.",
+            " Defuse's own (about 100 an hour): the API call guard is blind.",
         )
         log.info(
             f"API calls ({label}): {total:,.0f} / {limit:,.0f}",

@@ -32,7 +32,7 @@ alert_emails = ["me@example.com"]
 # API call guard: count the successful Google API requests of the project, even on APIs
 # Defuse cannot price (Gemini API keys from AI Studio, Maps...). ALERT e-mails
 # (once a day), KILL runs the action above. Look at your usual traffic first
-# (APIs & Services dashboard); Defuse itself makes 150 to 250 calls an hour.
+# (APIs & Services dashboard); Defuse itself makes about 100 to 120 calls an hour.
 # api_calls_limit        = 100000
 # api_calls_window_hours = 1
 # api_calls_action       = "ALERT"

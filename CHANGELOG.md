@@ -7,7 +7,7 @@ All notable changes to this project are documented here. The format is based on 
 A rewrite from scratch, and a new name. Tested end to end on five new projects: the anti-burst guard (monthly and rolling windows) and a budget notification both unlinked billing, `SHUTDOWN` deleted a project, the API call guard acted and alerted, a notification from another budget was ignored, two projects were protected from one `for_each`, and `mise run install` set up a project from scratch. The bugs these runs found were fixed before release.
 
 ### Changed
-- **NoBBomb is now Defuse** (repository `gcp-defuse`). As a French speaker, I had no idea that "NoBBomb" reads as... "nob bomb" in English. Well, apparently it does, and it's kind of bad, heh. 💀 The idea stays the same: defuse the billing bomb.
+- **NoBBomb is now Defuse** (repository `gcp-defuse`): the old name reads badly in English. Same idea: defuse the billing bomb.
 - **Rewritten with an AI coding assistant** (Claude Code), with every change steered and reviewed. The billing reverse-engineering behind it (delays, SKUs, metrics) is the work of NoBBomb.
 - **Deployed with OpenTofu** (or Terraform), as a reusable module. `mise run deploy` replaces the bash scripts. The first deploy on a new project takes about 10 minutes, mostly waiting for Google to set up the new APIs.
 - **Two Cloud Run functions** (Python 3.14) replace the FastAPI service: `kill_switch` for budget notifications, `anti_burst` every 5 minutes.

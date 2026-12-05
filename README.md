@@ -8,10 +8,12 @@
 
 Defuse surprise Google Cloud bills before they explode: a kill switch for Google Cloud projects. When spend reaches your budget, Defuse cuts billing (or shuts the project down) on its own.
 
+*Formerly NoBBomb: as a French speaker, I had no idea it reads as "nob bomb" in English. 💀*
+
 *Unofficial, not affiliated with or endorsed by Google.*
 
 > [!NOTE]
-> **Rewritten with AI.** Defuse 1.0 (formerly NoBBomb) was rebuilt from scratch with an AI coding assistant (Claude Code). I steered and reviewed every change, but to be honest, on this project the AI writes better code than I do, so I let it. The slow part was never the code anyway: it was the hundred or so hours spent working out how GCP billing actually behaves (delays, SKUs, metrics), and this version stands on that work.
+> **Rewritten with AI.** Defuse 1.0 was rebuilt from scratch with an AI coding assistant (Claude Code). I steered and reviewed every change, but to be honest, on this project the AI writes better code than I do, so I let it. The slow part was never the code anyway: it was the hundred or so hours spent working out how GCP billing actually behaves (delays, SKUs, metrics), and this version stands on that work.
 >
 > If you'd rather not run AI-written code, that's completely fine, and I understand. [NoBBomb 0.1](https://github.com/leo-kling/gcp-defuse/tree/v0.1) was written by hand and stays available. It is rougher around the edges, but it is where all that billing groundwork was done.
 
@@ -106,7 +108,7 @@ module "defuse" {
 }
 ```
 
-**Upgrading from NoBBomb (0.1)?** Run `mise destroy` from your NoBBomb checkout first, otherwise both versions would act on the project. Why the new name? As a French speaker, I had no idea that "NoBBomb" reads as... "nob bomb" in English. Well, apparently it does, and it's kind of bad, heh. 💀 See the [changelog](CHANGELOG.md).
+**Upgrading from NoBBomb 0.1?** Run `mise destroy` from your NoBBomb checkout first, otherwise both versions would act on the project.
 
 ## Configuration
 

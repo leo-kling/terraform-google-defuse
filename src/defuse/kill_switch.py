@@ -57,7 +57,7 @@ class KillSwitch:
                     return self._shutdown(reason)
                 case Action.NONE:
                     log.alert(
-                        f"Budget limit reached on {self.project_id}, no action configured: {reason}"
+                        f"Limit reached on {self.project_id}, nothing cut (action NONE): {reason}"
                     )
                     return "none"
         except Exception as err:

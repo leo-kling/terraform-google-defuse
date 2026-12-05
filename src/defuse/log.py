@@ -17,7 +17,9 @@ from contextvars import ContextVar
 from typing import Any
 
 _logger = logging.getLogger("defuse")
-_batch: ContextVar[list[tuple[str, dict[str, Any]]] | None] = ContextVar("batch", default=None)
+_batch: ContextVar[list[tuple[str, dict[str, Any], bool]] | None] = ContextVar(
+    "batch", default=None
+)
 
 
 class _JsonFormatter(logging.Formatter):
@@ -62,11 +64,15 @@ def error(message: str, exc_info: bool = False, **fields: Any) -> None:
     _log(logging.ERROR, message, exc_info=exc_info, **fields)
 
 
-def alert(message: str, *, critical: bool = False, **fields: Any) -> None:
-    """Log a line that is e-mailed to the configured recipients."""
+def alert(message: str, *, critical: bool = False, advice: bool = False, **fields: Any) -> None:
+    """Log a line that is e-mailed to the configured recipients.
+
+    `advice` (nothing happened, such as a trend): last in a batch, whose e-mail subject
+    is cut at 255 bytes.
+    """
     pending = _batch.get()
     if pending is not None and not critical:  # critical ones have their own policy
-        pending.append((message, fields))
+        pending.append((message, fields, advice))
         return
     _log(logging.CRITICAL if critical else logging.WARNING, message, defuse_alert=True, **fields)
 
@@ -78,13 +84,14 @@ def batched_alerts() -> Iterator[None]:
     try:
         yield
     finally:
-        pending = _batch.get() or []
+        # What happened before advice (stable sort keeps the order otherwise).
+        pending = sorted(_batch.get() or [], key=lambda item: item[2])
         _batch.reset(token)
         if len(pending) == 1:
             alert(pending[0][0], **pending[0][1])
         elif pending:
             # The e-mail subject is cut at 255 bytes: the count comes first.
             alert(
-                f"{len(pending)} alerts: " + " | ".join(message for message, _ in pending),
-                alerts=[{"message": message, **fields} for message, fields in pending],
+                f"{len(pending)} alerts: " + " | ".join(message for message, _, _ in pending),
+                alerts=[{"message": message, **fields} for message, fields, _ in pending],
             )

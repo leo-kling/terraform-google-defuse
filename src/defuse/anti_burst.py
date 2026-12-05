@@ -319,6 +319,7 @@ class AntiBurst:
                 f"At this month's pace, {self.settings.project_id} reaches its anti-burst limit"
                 f" around {day}: estimate {money(total)} / {money(window.limit)} {cur} so far."
                 " Nothing was cut.",
+                advice=True,
                 limit_reached_on=day,
             )
         return day
@@ -334,6 +335,7 @@ class AntiBurst:
                     f"Defuse has no price for {line['family']} {line['labels']}: counted at the"
                     f" most expensive one it knows ({line['sku_description']}). If the real price"
                     " is higher, the estimate is too low: check it, and update Defuse.",
+                    advice=True,
                     **line,
                 )
 

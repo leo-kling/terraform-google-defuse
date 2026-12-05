@@ -74,6 +74,7 @@ def check_for_update(
             f"Defuse {newer} is out; {project_id} runs {current}. Update with `mise run"
             " update`, or raise the module version in your own code. What changed:"
             f" {REPOSITORY}/releases",
+            advice=True,
             latest=newer,
             running=current,
         )

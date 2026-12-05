@@ -27,6 +27,18 @@ def test_batched_alerts_become_one_line(logs: Logs) -> None:
     assert line["alerts"] == [{"message": "one", "sku": "A"}, {"message": "two"}]
 
 
+def test_advice_comes_last_in_a_batch(logs: Logs) -> None:
+    """The subject is cut at 255 bytes: what happened must come before advice."""
+    with log.batched_alerts():
+        log.alert("trend", advice=True)
+        log.alert("limit reached")
+        log.alert("new version", advice=True)
+        log.alert("lost a role")
+    [line] = logs.alerts
+    assert line["message"] == "4 alerts: limit reached | lost a role | trend | new version"
+    assert "advice" not in line["alerts"][0]
+
+
 def test_critical_alert_is_never_held(logs: Logs) -> None:
     with log.batched_alerts():
         log.alert("killed", critical=True)

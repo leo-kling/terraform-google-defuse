@@ -13,10 +13,7 @@ made in the project over the last N hours (priced or not, from any caller) and
 alerts, or triggers the kill switch, above a limit. It catches what the cost
 estimate cannot see: a leaked API key on an unwatched API, a runaway loop.
 
-Self-checks: Defuse itself reads Firestore and calls Google APIs on every run,
-so over an hour both metrics must show at least its own usage. If one shows
-nothing for an hour of runs, Defuse is blind (a metric renamed, a role lost):
-it says so, instead of estimating 0 and looking healthy.
+Each run also runs the self-checks (health.py): permissions, and blind metrics.
 """
 
 from collections.abc import Sequence
@@ -28,17 +25,13 @@ from defuse import log
 from defuse.catalog import CatalogCache, SkuFetcher, fetch_catalog_skus, price
 from defuse.config import Action, GuardAction, Settings
 from defuse.families import FAMILIES, Family
+from defuse.health import Health
 from defuse.kill_switch import KillSwitch
 from defuse.state import Catalog, State
 from defuse.usage import UsageReader, billing_day, billing_month_start
 
 # Cloud Monitoring keeps usage metrics for 6 weeks.
 MAX_ROLLING_HOURS = 31 * 24
-# Every run reads Firestore (at least the price cache): this family must see it.
-CANARY_FAMILY = "firestore_reads"
-# How long a self-check must see nothing before alerting: covers a fresh deploy,
-# a paused guard that resumes, and the few minutes metrics take to arrive.
-BLIND_AFTER = timedelta(hours=1)
 
 
 def money(amount: float) -> str:
@@ -84,6 +77,9 @@ class AntiBurst:
             fetch_skus=fetch_skus,
             families=families,
         )
+        self.health = Health(
+            settings=settings, state=state, usage=usage, kill_switch=kill_switch, families=families
+        )
 
     def run(self, now: datetime) -> dict[str, Any]:
         report: dict[str, Any] = {
@@ -92,7 +88,7 @@ class AntiBurst:
             "windows": [],
         }
         windows = self._windows(now)
-        self._check_permissions(now)
+        self.health.check_permissions(now)
         if self.settings.api_calls_limit is not None:
             report["api_calls"] = calls = self._api_calls(now, required=not windows)
             if calls["exceeded"]:
@@ -114,7 +110,7 @@ class AntiBurst:
         if unpriced:
             report["unpriced"] = items = list(unpriced.values())
             report["exceeded"] |= self._unpriced(items, now)
-        self._canary(now)
+        self.health.canary(now)
         return report
 
     def _windows(self, now: datetime) -> list[Window]:
@@ -171,21 +167,6 @@ class AntiBurst:
             "lines": lines,
         }
 
-    def _check_permissions(self, now: datetime) -> None:
-        """A revoked role would only show when the kill switch fires: check every run."""
-        try:
-            missing = self.kill_switch.missing_permissions()
-        except Exception:
-            log.warning("Cannot check Defuse's permissions.", exc_info=True)
-            return
-        if missing and self._first("permissions", billing_day(now), now):
-            s = self.settings
-            log.alert(
-                f"Defuse could not {s.action} {s.project_id} right now: its service account lacks"
-                f" {', '.join(missing)}. Run `mise run deploy` to restore its roles.",
-                missing=missing,
-            )
-
     def _api_calls(self, now: datetime, *, required: bool) -> dict[str, Any]:
         s = self.settings
         assert s.api_calls_limit is not None
@@ -208,7 +189,7 @@ class AntiBurst:
             for api, calls in sorted(per_api.items(), key=lambda kv: -kv[1])[:10]
         ]
         exceeded = total >= limit
-        self._watch_blind(
+        self.health.watch_blind(
             "api_calls",
             seen=total,
             now=now,
@@ -229,7 +210,7 @@ class AntiBurst:
             killed = s.api_calls_action is GuardAction.KILL and s.action is not Action.NONE
             if killed:
                 self.kill_switch.trigger(reason)
-            elif self._first("api_calls", billing_day(now), now):
+            elif self.state.alert_once("api_calls", now, billing_day(now)):
                 # Alert only: once a day is enough, the logs keep every run.
                 log.alert(f"Too many Google API calls on {s.project_id}: {reason}", top=top)
         return {
@@ -297,8 +278,8 @@ class AntiBurst:
             f">= limit {money(window.limit)} {cur}"
         )
         # With NONE the guard would alert every 5 minutes: once per period is enough.
-        if self.settings.action is Action.NONE and not self._first(
-            f"anti_burst:{window.name}", window.period, now
+        if self.settings.action is Action.NONE and not self.state.alert_once(
+            f"anti_burst:{window.name}", now, window.period
         ):
             return
         self.kill_switch.trigger(reason)
@@ -312,61 +293,12 @@ class AntiBurst:
             return True
         month = f"{billing_month_start(now):%Y-%m}"
         for item in items:
-            if self._first(f"unpriced:{item['family']}:{_labels_key(item['labels'])}", month, now):
+            if self.state.alert_once(
+                f"unpriced:{item['family']}:{_labels_key(item['labels'])}", now, month
+            ):
                 log.alert(
                     "Usage Defuse cannot price, NOT counted in the estimate:"
                     f" {item['family']} {item['labels']}",
                     **item,
                 )
         return False
-
-    def _canary(self, now: datetime) -> None:
-        """Firestore reads over the last hour: at least Defuse's own, or it is blind."""
-        family = next((f for f in self.families if f.name == CANARY_FAMILY), None)
-        if family is None:
-            return
-        try:
-            reads = sum(s.total for s in self.usage.between(family, now - BLIND_AFTER, now))
-        except Exception:
-            log.error("Cannot read the Firestore canary from Cloud Monitoring.", exc_info=True)
-            return
-        self._watch_blind(
-            CANARY_FAMILY,
-            seen=reads,
-            now=now,
-            what="Cloud Monitoring shows no Firestore read in the last hour, not even Defuse's"
-            " own: usage is not reaching Defuse, so the cost estimate is blind (it reads 0).",
-        )
-
-    def _watch_blind(self, check: str, *, seen: float, now: datetime, what: str) -> None:
-        """Alert (once a day) when `check` has seen no usage at all for BLIND_AFTER."""
-        try:
-            since = self.state.blind_since(check)
-            if seen > 0:
-                if since is not None:
-                    self.state.set_blind(check, None)
-                return
-            if since is None:
-                self.state.set_blind(check, now)
-                return
-        except Exception:
-            log.error("Cannot read the self-check state from Firestore.", exc_info=True)
-            return
-        if now - since < BLIND_AFTER:
-            return
-        if self._first(f"blind:{check}", billing_day(now), now):
-            log.alert(
-                f"Defuse is blind on {self.settings.project_id}: {what} A metric may have been"
-                " renamed, or the service account lost roles/monitoring.viewer. Check the"
-                " Defuse logs, and update Defuse.",
-                check=check,
-                blind_since=since.isoformat(),
-            )
-
-    def _first(self, key: str, period: str, now: datetime) -> bool:
-        """True the first time `key` is seen in `period` (fails open)."""
-        try:
-            return self.state.should_alert(key, now, period)
-        except Exception:
-            log.error("Cannot read alert history from Firestore, alerting anyway.", exc_info=True)
-            return True

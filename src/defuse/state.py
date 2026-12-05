@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol
 
+from defuse import log
 from defuse.pricing import Sku
 
 Catalog = dict[str, list[Sku]]  # family name -> SKUs
@@ -94,6 +95,14 @@ class State:
         else:
             doc[check] = since
         self._store.set("health", doc)
+
+    def alert_once(self, key: str, now: datetime, period_key: str) -> bool:
+        """should_alert(), but True when Firestore fails: two e-mails beat none."""
+        try:
+            return self.should_alert(key, now, period_key)
+        except Exception:
+            log.error("Cannot read alert history from Firestore, alerting anyway.", exc_info=True)
+            return True
 
     def should_alert(self, key: str, now: datetime, period_key: str) -> bool:
         """True once per (key, period): e.g. period_key='2026-12' -> once a month."""

@@ -1,3 +1,8 @@
+locals {
+  # Rounded to cents so nanos can never overflow to 1e9.
+  budget_cents = floor(var.monthly_budget * 100 + 0.5)
+}
+
 resource "google_pubsub_topic" "budget" {
   project = var.project_id
   name    = "defuse-budget-alerts"

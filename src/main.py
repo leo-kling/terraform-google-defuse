@@ -75,10 +75,10 @@ def first_alert(settings: Settings, key: str, period: str) -> bool:
     """True the first time `key` is seen in `period`. Fails open: two e-mails beat none."""
     try:
         state = State(FirestoreStore(settings.project_id, settings.firestore_database))
-        return state.should_alert(key, datetime.now(UTC), period)
     except Exception:
         log.error("Cannot read alert history from Firestore, alerting anyway.", exc_info=True)
         return True
+    return state.alert_once(key, datetime.now(UTC), period)
 
 
 @functions_framework.http

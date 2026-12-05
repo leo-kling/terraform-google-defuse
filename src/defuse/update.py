@@ -67,12 +67,9 @@ def check_for_update(
     if latest is None or running is None or latest <= running:
         return None
     newer = ".".join(map(str, latest))
-    reminder = f"{now:%Y}-{now.timetuple().tm_yday // REMIND_DAYS}"
-    try:
-        first = state.should_alert(f"update:{newer}", now, reminder)
-    except Exception:
-        first = True  # fails open: two e-mails beat none
-    if first:
+    # Periods of REMIND_DAYS days, counted from a fixed date (no reset in January).
+    reminder = str(now.toordinal() // REMIND_DAYS)
+    if state.alert_once(f"update:{newer}", now, reminder):
         log.alert(
             f"Defuse {newer} is out; {project_id} runs {current}. Update with `mise run"
             " update`, or raise the module version in your own code. What changed:"

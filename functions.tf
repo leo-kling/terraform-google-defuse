@@ -43,6 +43,36 @@ resource "google_storage_bucket_object" "source" {
   source = data.archive_file.source.output_path
 }
 
+# --- Configuration ----------------------------------------------------------
+
+locals {
+  # Shared by both functions so they always see the same configuration.
+  function_env = {
+    DEFUSE_PROJECT_ID     = var.project_id
+    DEFUSE_ACTION         = var.action
+    DEFUSE_MONTHLY_BUDGET = tostring(var.monthly_budget)
+    DEFUSE_CURRENCY       = data.google_billing_account.this.currency_code
+    # "off", not "": the provider ignores a change to an empty value, so a
+    # window could never be turned off again.
+    DEFUSE_ANTI_BURST_MONTHLY_PERCENT = var.anti_burst_monthly_percent == null ? "off" : tostring(var.anti_burst_monthly_percent)
+    DEFUSE_ANTI_BURST_ROLLING_LIMIT   = var.anti_burst_rolling_limit == null ? "off" : tostring(var.anti_burst_rolling_limit)
+    DEFUSE_ANTI_BURST_ROLLING_HOURS   = tostring(var.anti_burst_rolling_hours)
+    DEFUSE_API_CALLS_LIMIT            = var.api_calls_limit == null ? "off" : tostring(var.api_calls_limit)
+    DEFUSE_API_CALLS_WINDOW_HOURS     = tostring(var.api_calls_window_hours)
+    DEFUSE_API_CALLS_ACTION           = var.api_calls_action
+    DEFUSE_UNPRICED_ACTION            = var.unpriced_action
+    DEFUSE_UPDATE_CHECK               = var.update_check_enabled ? "on" : "off"
+    DEFUSE_AI_REVIEW                  = local.ai_review ? "on" : "off"
+    DEFUSE_AI_REVIEW_MODEL            = var.ai_review_model
+    DEFUSE_FIRESTORE_DATABASE         = google_firestore_database.state.name
+    # billingAccounts/A/budgets/B -> B. The kill switch ignores messages from
+    # any other budget, so publishing to the topic is not enough to trigger it.
+    DEFUSE_BUDGET_ID             = element(split("/", google_billing_budget.this.name), 3)
+    DEFUSE_CATALOG_REFRESH_HOURS = tostring(var.catalog_refresh_hours)
+    LOG_LEVEL                    = var.log_level
+  }
+}
+
 # --- Kill switch ------------------------------------------------------------
 
 resource "google_cloudfunctions2_function" "kill_switch" {
@@ -170,6 +200,9 @@ resource "google_cloud_scheduler_job" "anti_burst" {
   schedule         = var.anti_burst_schedule
   time_zone        = "Etc/UTC"
   attempt_deadline = "320s"
+  # Explicit, so a deploy resumes a job paused by hand (After the kill switch
+  # fired, step 4); otherwise OpenTofu would keep it paused and Defuse blind.
+  paused = false
 
   # No retry_config: the default (no retries) is what we want, since the next
   # tick is a few minutes away. Declaring retry_count = 0 causes a perpetual

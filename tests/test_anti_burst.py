@@ -459,7 +459,7 @@ def test_api_calls_alert_only_never_kills(store: MemoryStore, logs: Logs) -> Non
     assert kill_switch.reasons == []
     [alert] = logs.alerts  # once a day
     assert "1,000 API calls (last 2h) >= limit 1,000" in alert["message"]
-    assert "generativelanguage.googleapis.com (900)" in alert["message"]
+    assert "busiest: generativelanguage (900)" in alert["message"]  # short names
     assert report["windows"]  # costs are still estimated
     guard.run(NOW + timedelta(days=1))
     assert len(logs.alerts) == 2

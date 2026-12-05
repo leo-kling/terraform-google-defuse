@@ -221,7 +221,11 @@ class AntiBurst:
         )
         killed = False
         if exceeded:
-            busiest = ", ".join(f"{t['api']} ({t['calls']:,})" for t in top[:3])
+            # Short names: the e-mail subject stops at 255 bytes, and other alerts of
+            # the run may follow in it. The logs keep the full names (top).
+            busiest = ", ".join(
+                f"{t['api'].removesuffix('.googleapis.com')} ({t['calls']:,})" for t in top[:3]
+            )
             reason = f"{total:,.0f} API calls ({label}) >= limit {limit:,.0f}, busiest: {busiest}"
             killed = s.api_calls_action is GuardAction.KILL and s.action is not Action.NONE
             if killed:

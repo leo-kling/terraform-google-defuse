@@ -296,3 +296,19 @@ run "other_billing_account_rejected" {
 
   expect_failures = [data.google_billing_account.this]
 }
+
+# After the kill switch fired, Google returns no billing account (null, not
+# ""), and refuses to change or delete Defuse: say so before anything else.
+run "unlinked_billing_stops_the_plan" {
+  command = plan
+
+  override_data {
+    target = data.google_project.this
+    values = {
+      number          = "123456789012"
+      billing_account = null
+    }
+  }
+
+  expect_failures = [data.google_project.this]
+}

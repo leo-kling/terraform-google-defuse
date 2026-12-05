@@ -36,6 +36,7 @@ A rewrite from scratch, and a new name. Tested end to end on five new projects: 
 - `AGENTS.md`: instructions for AI coding agents, to help a user run Defuse safely or to change the code.
 
 ### Fixed
+- `mise run deploy` on a project whose billing the kill switch unlinked stops with a message pointing to "After the kill switch fired", instead of "Invalid template interpolation value" (Google returns no billing account at all). The README no longer suggests removing Defuse while billing is unlinked: Google refuses to delete its functions then (tested). Re-link billing first, or delete the project.
 - A failed kill, or a failed run, is e-mailed on one line naming the missing permission (and how to restore it), instead of Google's 12-line error details.
 - `mise run setup` applies again, every minute, while Google refuses the budget trigger of a new project ("Validation failed for trigger ... permission to use project"): the 10-minute wait was not always enough (13 to 15 minutes on four projects created together).
 - `mise run update` says what to do in a folder that is not a git clone of Defuse, or before any release is out, instead of "`git fetch --tags --quiet origin` failed (exit 128)".

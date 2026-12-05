@@ -18,8 +18,8 @@ alert_emails = ["me@example.com"]
 # Where the functions and the Firestore database run.
 # region = "us-central1"
 
-# Only needed while the project has no billing account linked, e.g. to destroy
-# Defuse after the kill switch fired.
+# The billing account of the project. Read from the project when unset; if
+# set, it must be the account linked to the project.
 # billing_account = "012345-6789AB-CDEF01"
 
 # Besides the monthly budget, also cap the estimate over a rolling window,

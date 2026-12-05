@@ -6,7 +6,10 @@ locals {
 
   firestore_location = coalesce(var.firestore_location, var.region)
 
-  billing_account = var.billing_account != null ? var.billing_account : data.google_project.this.billing_account
+  # The account linked now: "" when none. Google returns null, not "", once
+  # billing is unlinked (after the kill switch fired).
+  linked_billing_account = coalesce(data.google_project.this.billing_account, "-") == "-" ? "" : data.google_project.this.billing_account
+  billing_account        = var.billing_account != null ? var.billing_account : local.linked_billing_account
 
   # Needed by the project and billing account lookups below. Kept apart so
   # that enabling another API later does not
@@ -75,6 +78,15 @@ data "google_project" "this" {
   project_id = var.project_id
 
   depends_on = [google_project_service.bootstrap]
+
+  lifecycle {
+    # While billing is unlinked, Google refuses to change or delete Defuse's
+    # functions, scheduler and bucket (measured 2026-12-05): say so first.
+    postcondition {
+      condition     = coalesce(self.billing_account, "-") != "-"
+      error_message = "Project ${var.project_id} has no billing account linked (the kill switch fired?), and Google refuses to change or remove Defuse until it is linked again. See \"After the kill switch fired\" in Defuse's README."
+    }
+  }
 }
 
 data "google_billing_account" "this" {
@@ -86,14 +98,10 @@ data "google_billing_account" "this" {
   depends_on = [google_project_service.bootstrap]
 
   lifecycle {
-    precondition {
-      condition     = local.billing_account != null && local.billing_account != ""
-      error_message = "Project ${var.project_id} has no billing account linked — pass billing_account explicitly."
-    }
     # A budget on another account would always report 0 and never fire.
     precondition {
-      condition     = data.google_project.this.billing_account == "" || data.google_project.this.billing_account == local.billing_account
-      error_message = "billing_account (${coalesce(local.billing_account, "unset")}) is not the account linked to ${var.project_id} (${data.google_project.this.billing_account})."
+      condition     = local.linked_billing_account == "" || local.linked_billing_account == local.billing_account
+      error_message = "billing_account (${local.billing_account}) is not the account linked to ${var.project_id} (${local.linked_billing_account})."
     }
   }
 }

@@ -146,7 +146,7 @@ The anti-burst guard estimates cost from usage metrics multiplied by live catalo
 
 - **Firestore**: reads, writes, deletes, TTL deletes
 - **BigQuery**: on-demand query bytes, priced per location
-- **Gemini on Vertex AI**: input and output tokens, for every model. New models are priced automatically.
+- **Gemini on Vertex AI**: input and output tokens, for every model. New models are priced automatically; a model the catalog does not name yet is priced as the most expensive Gemini.
 
 Nothing is hard-coded per SKU. Each service is described once by a rule in [`families.py`](src/defuse/families.py), and SKUs and prices are re-read from the Cloud Billing Catalog every 6 hours. When several SKUs could apply (regions, Gemini variants), the **most expensive** one is used, at its highest price tier. Free tiers and credits are ignored. The estimate is meant to err high (see [Limits](#limits) for the exceptions).
 
@@ -154,11 +154,12 @@ Nothing is hard-coded per SKU. Each service is described once by a rule in [`fam
 
 You get an e-mail when:
 - the kill switch acts;
-- a watched SKU changes price;
 - some usage cannot be priced (for example a model with no SKU yet), because that usage is then **not** counted;
 - Defuse loses a role it needs to act (checked every 5 minutes, e-mailed once a day);
 - Defuse goes blind: Cloud Monitoring no longer shows even its own Firestore reads or API calls (a metric renamed, a role lost), so an estimate of 0 would look healthy. E-mailed within about two hours;
 - Defuse itself fails, or stops running: no budget notification for a day, or no anti-burst run for an hour.
+
+The subject says what happened. Alerts raised by the same run arrive as one e-mail, so none hides another. A failure that repeats every run is e-mailed at most once an hour, and never delays an alert. Price changes are not e-mailed: the estimate uses the new prices right away, and the changes are logged and kept in Firestore (`sku_changes`).
 
 ### Slack and other channels
 
@@ -175,7 +176,7 @@ notification_channels = {
 
 One metric to rule them all: Google counts every API request a project makes, whatever the API. The optional API call guard reads that count every 5 minutes and alerts (`ALERT`) or triggers the kill switch (`KILL`) above `api_calls_limit`. The alert names the busiest APIs.
 
-It has no idea of cost, but it sees what the anti-burst estimate cannot: the Gemini API with an AI Studio key, Maps, Translate, any API called by a leaked key or by code stuck in a loop. It does not count requests made *to* your own services (Cloud Run, Cloud Run functions, App Engine) or downloads from a public bucket: those are not Google API calls. Pick the limit from your usual traffic (*APIs & Services* dashboard) with a good margin. Defuse itself makes about 150 calls an hour, and a deploy a few hundred.
+It has no idea of cost, but it sees what the anti-burst estimate cannot: the Gemini API with an AI Studio key, Maps, Translate, any API called by a leaked key or by code stuck in a loop. Only successful requests count: rejected ones (bad key, quota exceeded) cost nothing, and counting them would let anyone holding a public browser key trip the guard. It does not count requests made *to* your own services (Cloud Run, Cloud Run functions, App Engine) or downloads from a public bucket: those are not Google API calls. Pick the limit from your usual traffic (*APIs & Services* dashboard) with a good margin. Defuse itself makes about 150 calls an hour, and a deploy a few hundred.
 
 ```hcl
 api_calls_limit  = 100000  # requests per hour

@@ -74,17 +74,6 @@ variable "anti_burst_enabled" {
   default     = true
 }
 
-variable "anti_burst_schedule" {
-  description = "Cron schedule (UTC) of the anti-burst check. Run it at least every 30 minutes: an alert fires when it has not run for an hour."
-  type        = string
-  default     = "*/5 * * * *"
-
-  validation {
-    condition     = can(regex("^\\S+(\\s+\\S+){4}$", trimspace(var.anti_burst_schedule)))
-    error_message = "anti_burst_schedule must be a 5-field cron expression, e.g. \"*/5 * * * *\"."
-  }
-}
-
 variable "anti_burst_monthly_percent" {
   description = "Monthly window: trigger when the estimate for the billing month to date reaches this % of monthly_budget. null turns this window off."
   type        = number
@@ -202,30 +191,6 @@ variable "ai_review_model" {
   default     = "gemini-3.8-flash"
 }
 
-variable "ai_review_schedule" {
-  description = "Cron schedule (UTC) of the Gemini review."
-  type        = string
-  # Not on a multiple of 5 minutes: it shares the anti-burst function, which
-  # runs one request at a time.
-  default = "2 7 * * *"
-
-  validation {
-    condition     = can(regex("^\\S+(\\s+\\S+){4}$", trimspace(var.ai_review_schedule)))
-    error_message = "ai_review_schedule must be a 5-field cron expression, e.g. \"2 7 * * *\"."
-  }
-}
-
-variable "catalog_refresh_hours" {
-  description = "How often, in hours, the anti-burst function refreshes its Cloud Billing Catalog price snapshot."
-  type        = number
-  default     = 6
-
-  validation {
-    condition     = var.catalog_refresh_hours >= 1 && var.catalog_refresh_hours <= 168
-    error_message = "catalog_refresh_hours must be between 1 and 168."
-  }
-}
-
 variable "firestore_database" {
   description = "Name of the dedicated Firestore database created for Defuse state. The project's (default) database is never touched."
   type        = string
@@ -245,18 +210,6 @@ variable "firestore_location" {
   validation {
     condition     = var.firestore_location == null || can(regex("^[a-z0-9-]+$", var.firestore_location))
     error_message = "firestore_location must be a Firestore location ID such as us-central1, europe-west1, nam5 or eur3."
-  }
-}
-
-variable "log_level" {
-  description = "Log level of the functions."
-  type        = string
-  default     = "INFO"
-
-  validation {
-    # Alerts are WARNING lines: a higher level would silence them.
-    condition     = contains(["DEBUG", "INFO", "WARNING"], var.log_level)
-    error_message = "log_level must be DEBUG, INFO or WARNING (alerts are WARNING lines)."
   }
 }
 

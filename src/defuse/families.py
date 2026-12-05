@@ -94,7 +94,15 @@ def _gemini_sku(description: str, direction: str) -> list[str] | None:
 def _gemini_family(direction: str) -> Family:
     def candidates(labels: Labels, skus: Sequence[Sku]) -> Sequence[Sku]:
         key = gemini_model_key(labels.get("model_user_id", ""))
-        return [s for s in skus if key in (_gemini_sku(s.description, direction) or ())]
+        if key is None:
+            # Not a Gemini model (Claude, Llama... report the same metric): the
+            # priciest Gemini SKU could still be below its real price, so leave it
+            # unpriced and let unpriced_action decide.
+            return []
+        # A Gemini model Defuse does not recognise (new name or naming scheme):
+        # the most expensive Gemini SKU of this direction, as estimates err high.
+        # The chosen SKU's description in the estimate line shows the fallback.
+        return [s for s in skus if key in (_gemini_sku(s.description, direction) or ())] or skus
 
     return Family(
         name=f"gemini_{direction}_tokens",

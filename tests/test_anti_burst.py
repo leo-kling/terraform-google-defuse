@@ -225,7 +225,22 @@ def test_catalog_refresh_reports_changes(store: MemoryStore, logs: Logs) -> None
     assert change["new"] == ["D"]
     assert change["removed"] == ["B"]
     assert [r["sku"] for r in change["repriced"]] == ["A"]
-    assert any("prices changed" in a["message"] for a in logs.alerts)
+    # Logged, never e-mailed: price churn would train users to ignore alerts.
+    assert logs.alerts == []
+    assert logs.errors == []
+    [line] = [e for e in logs.entries if e["message"].startswith("Catalog changed")]
+    assert line["severity"] == "WARNING"  # a SKU was removed
+    assert line["changes"]["removed"] == ["B"]
+
+
+def test_catalog_repricing_alone_is_logged_as_info(store: MemoryStore, logs: Logs) -> None:
+    guard, _, catalog = make(store, {})
+    guard.run(NOW)
+    catalog.skus = [sku("A", "Reads Iowa", 1.5e-6), sku("B", "Reads Paris", 2e-6)]
+    guard.run(NOW + timedelta(hours=7))
+    [line] = [e for e in logs.entries if e["message"].startswith("Catalog changed")]
+    assert (line["severity"], logs.alerts, logs.errors) == ("INFO", [], [])
+    assert len(store.collections["sku_changes"]) == 1
 
 
 def test_catalog_failure_falls_back_to_cache(store: MemoryStore, logs: Logs) -> None:
@@ -370,13 +385,15 @@ def test_all_usage_reads_failing_fails_the_run(store: MemoryStore) -> None:
         guard.run(NOW)
 
 
-def test_family_emptied_by_refresh_keeps_cached_prices(store: MemoryStore) -> None:
+def test_family_emptied_by_refresh_keeps_cached_prices(store: MemoryStore, logs: Logs) -> None:
     guard, kill_switch, catalog = make(store, {"reads": [Series({}, 5_000_000)]})
     guard.run(NOW)
     catalog.skus = []  # catalog wording changed: the rule matches nothing
     report = guard.run(NOW + timedelta(hours=7))
     assert report["windows"][0]["estimated_cost"] == 10.0
     assert len(kill_switch.reasons) == 2
+    # The one catalog change that is e-mailed (ERROR): the family's rule is broken.
+    assert any("No SKU matches family reads" in e["message"] for e in logs.errors)
 
 
 # --- API call guard ----------------------------------------------------------

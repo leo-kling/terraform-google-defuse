@@ -132,12 +132,37 @@ def test_gemini_excludes_discounted_modes(catalog: dict[str, list[Sku]]) -> None
             assert not any(w in lowered for w in ("batch", "caching", "priority", "flex"))
 
 
-def test_unknown_model_is_unpriced(catalog: dict[str, list[Sku]]) -> None:
-    assert price(catalog, "gemini_input_tokens", {"model_user_id": "claude-opus-4"}, 10) == (
-        0.0,
-        None,
+@pytest.mark.parametrize("model", ["gemini-4-ultra-preview", "gemini-99-ultra", "gemini-x"])
+@pytest.mark.parametrize(
+    ("family", "usd_per_million", "description"),
+    [
+        ("gemini_input_tokens", 4.0,
+         "Gemini 3.0 Pro / 3.1 Pro / 3 Pro Image - Text Input (Long) - Predictions"),
+        ("gemini_output_tokens", 18.0,
+         "Gemini 3.0 Pro / 3.1 Pro / 3 Pro Image - Text Output (Long) - Predictions"),
+    ],
+)  # fmt: skip
+def test_unknown_gemini_model_gets_the_highest_gemini_price(
+    catalog: dict[str, list[Sku]], family: str, model: str, usd_per_million: float, description: str
+) -> None:
+    """A Gemini model Defuse does not recognise is priced high, never left out."""
+    assert price(catalog, family, {"model_user_id": model}, 1_000_000) == (
+        usd_per_million,
+        description,
     )
-    assert price(catalog, "gemini_input_tokens", {"model_user_id": "gemini-99-ultra"}, 10) == (
-        0.0,
-        None,
-    )
+    # The most expensive SKU of the whole family, whatever the catalog holds.
+    highest, _ = max_cost(family_skus(catalog, BY_NAME[family]), 1_000_000)
+    assert usd_per_million == round(highest, 6)
+
+
+@pytest.mark.parametrize(
+    "model",
+    ["claude-opus-4", "publishers/anthropic/models/claude-opus-4-1", "llama-3.1-405b", ""],
+)
+@pytest.mark.parametrize("family", ["gemini_input_tokens", "gemini_output_tokens"])
+def test_non_gemini_model_stays_unpriced(
+    catalog: dict[str, list[Sku]], family: str, model: str
+) -> None:
+    """Claude, Llama... report the same metric, but a Gemini price could be too low
+    for them: unpriced, so unpriced_action applies."""
+    assert price(catalog, family, {"model_user_id": model}, 10) == (0.0, None)

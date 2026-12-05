@@ -13,9 +13,15 @@ from defuse.families import Family
 BILLING_TZ = ZoneInfo("America/Los_Angeles")
 
 # Requests to every Google API, per consumer project (the metric behind the
-# "APIs & Services" dashboard).
+# "APIs & Services" dashboard). Only successful ones: rejected requests (403,
+# 429...) cost nothing, and anyone holding a public browser key (Firebase,
+# Maps) can send them, so counting them would let a stranger trip a KILL guard.
+# Labels: https://cloud.google.com/monitoring/api/metrics_gcp_p_z#gcp-serviceruntime
 API_CALLS_METRIC = "serviceruntime.googleapis.com/api/request_count"
-API_CALLS_FILTER = f'metric.type = "{API_CALLS_METRIC}" AND resource.type = "consumed_api"'
+API_CALLS_FILTER = (
+    f'metric.type = "{API_CALLS_METRIC}" AND resource.type = "consumed_api"'
+    ' AND metric.label.response_code_class = "2xx"'
+)
 API_CALLS_GROUP_BY = ("resource.label.service",)
 
 
@@ -63,8 +69,9 @@ class UsageReader:
     def api_calls(self, start: datetime, now: datetime) -> list[Series]:
         """Google API requests made in the project from `start` to `now`, per API.
 
-        Every call counts, whoever makes it (users, service accounts, API keys,
-        Defuse itself), including APIs Defuse cannot price.
+        Every successful (2xx) call counts, whoever makes it (users, service
+        accounts, API keys, Defuse itself), including APIs Defuse cannot price.
+        Rejected calls (4xx, 5xx) do not.
         """
         return self._sum(API_CALLS_FILTER, API_CALLS_GROUP_BY, start, now)
 
@@ -73,6 +80,7 @@ class UsageReader:
         return self._daily(_family_filter(family), family.group_by, days, now)
 
     def daily_api_calls(self, days: int, now: datetime) -> list[DailySeries]:
+        """Successful API requests per API, per 24 hours: same filter as `api_calls`."""
         return self._daily(API_CALLS_FILTER, API_CALLS_GROUP_BY, days, now)
 
     def _daily(

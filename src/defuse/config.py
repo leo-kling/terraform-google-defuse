@@ -110,6 +110,5 @@ class Settings:
             ai_review_model=text("DEFUSE_AI_REVIEW_MODEL", "gemini-3.8-flash"),
             update_check=text("DEFUSE_UPDATE_CHECK").lower() != "off",
             firestore_database=text("DEFUSE_FIRESTORE_DATABASE", "defuse"),
-            catalog_refresh_hours=number("DEFUSE_CATALOG_REFRESH_HOURS", 6.0),
             budget_id=text("DEFUSE_BUDGET_ID"),
         )

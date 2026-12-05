@@ -66,7 +66,7 @@ run "anti_burst_disabled" {
   }
 
   assert {
-    condition     = keys(google_monitoring_alert_policy.defuse) == ["alerts", "kill_switch"]
+    condition     = keys(google_monitoring_alert_policy.defuse) == ["alerts", "errors", "kill_switch"]
     error_message = "The log-based alert policies do not depend on the anti-burst."
   }
 

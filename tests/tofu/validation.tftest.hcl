@@ -180,16 +180,6 @@ run "unpriced_action_rejected" {
 }
 
 # Alerts are WARNING lines: a higher level would silence every e-mail.
-run "log_level_error_rejected" {
-  command = plan
-
-  variables {
-    log_level = "ERROR"
-  }
-
-  expect_failures = [var.log_level]
-}
-
 # The bounds themselves are accepted. Variable validation runs before the
 # deferred lookups, so a plain plan is enough.
 run "bounds_accepted" {

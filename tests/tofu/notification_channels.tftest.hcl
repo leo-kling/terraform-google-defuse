@@ -83,11 +83,14 @@ run "routing_by_kind" {
   }
 
   assert {
-    condition = toset(google_monitoring_alert_policy.defuse["alerts"].notification_channels) == toset(concat([for c in google_monitoring_notification_channel.email : c.name], [
-      "projects/defuse-test-project/notificationChannels/slack",
-      "projects/defuse-test-project/notificationChannels/chat",
-    ]))
-    error_message = "The alerts policy must notify the e-mails, the \"all\" channels and the alerts channels, nothing else."
+    condition = alltrue([
+      for k in ["alerts", "errors"] :
+      toset(google_monitoring_alert_policy.defuse[k].notification_channels) == toset(concat([for c in google_monitoring_notification_channel.email : c.name], [
+        "projects/defuse-test-project/notificationChannels/slack",
+        "projects/defuse-test-project/notificationChannels/chat",
+      ]))
+    ])
+    error_message = "The alerts and errors policies must notify the e-mails, the \"all\" channels and the alerts channels, nothing else."
   }
 
   assert {
@@ -123,8 +126,8 @@ run "kill_switch_only" {
   }
 
   assert {
-    condition     = !contains(google_monitoring_alert_policy.defuse["alerts"].notification_channels, "projects/defuse-test-project/notificationChannels/pager")
-    error_message = "A kill_switch channel must not get the routine alerts."
+    condition     = !contains(google_monitoring_alert_policy.defuse["alerts"].notification_channels, "projects/defuse-test-project/notificationChannels/pager") && !contains(google_monitoring_alert_policy.defuse["errors"].notification_channels, "projects/defuse-test-project/notificationChannels/pager")
+    error_message = "A kill_switch channel must not get the routine alerts or errors."
   }
 
   assert {

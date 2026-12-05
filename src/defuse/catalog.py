@@ -130,19 +130,21 @@ class CatalogCache:
         return catalog
 
     def _report_changes(self, old: Catalog, new: Catalog, now: datetime) -> None:
+        """Logs and records what changed. Never e-mailed: the estimate already uses the
+        new prices, and routine catalog churn would train users to ignore alerts. A
+        family left with no SKU at all is the case that breaks it: _fetch e-mails that.
+        """
         changes = diff_catalogs(old, new)
         if not any(changes.values()):
             return
-        log.info(
+        # WARNING (still not e-mailed) when SKUs disappear: a model or a region may
+        # have lost its own price and fall back to the family's most expensive SKU.
+        report = log.warning if changes["removed"] else log.info
+        report(
             f"Catalog changed: {len(changes['new'])} new, {len(changes['removed'])} removed, "
             f"{len(changes['repriced'])} repriced SKUs.",
             changes=changes,
         )
-        if changes["repriced"]:
-            log.alert(
-                f"{len(changes['repriced'])} watched SKU prices changed.",
-                repriced=changes["repriced"][:20],
-            )
         try:
             self.state.record_changes(now, changes)
         except Exception:

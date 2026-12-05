@@ -83,8 +83,19 @@ run "defaults" {
   }
 
   assert {
-    condition     = keys(google_monitoring_alert_policy.defuse) == ["alerts", "kill_switch"]
+    condition     = keys(google_monitoring_alert_policy.defuse) == ["alerts", "errors", "kill_switch"]
     error_message = "Two log-based alert policies are expected: kill_switch and alerts."
+  }
+
+  # Log-match policies are rate limited per policy: a repeating error must not
+  # hold back an alert, and scheduler failures (the function never ran) count.
+  assert {
+    condition = (
+      google_monitoring_alert_policy.defuse["alerts"].alert_strategy[0].notification_rate_limit[0].period == "300s"
+      && google_monitoring_alert_policy.defuse["errors"].alert_strategy[0].notification_rate_limit[0].period == "3600s"
+      && strcontains(google_monitoring_alert_policy.defuse["errors"].conditions[0].condition_matched_log[0].filter, "cloud_scheduler_job")
+    )
+    error_message = "Errors must have their own hourly policy, including scheduler failures."
   }
 
   assert {

@@ -72,6 +72,7 @@ def test_api_calls_per_api() -> None:
     request = client.requests[0]
     assert request["filter"] == (
         f'metric.type = "{API_CALLS_METRIC}" AND resource.type = "consumed_api"'
+        ' AND metric.label.response_code_class = "2xx"'
     )
     assert request["aggregation"]["group_by_fields"] == ["resource.label.service"]
     assert request["aggregation"]["alignment_period"] == timedelta(hours=1)
@@ -99,3 +100,16 @@ def test_daily_buckets_by_age() -> None:
     assert series.labels == {"service": "bigquery.googleapis.com"}
     assert client.requests[0]["aggregation"]["alignment_period"] == timedelta(days=1)
     assert client.requests[0]["interval"]["start_time"] == now - timedelta(days=4)
+
+
+def test_api_calls_count_only_successful_requests() -> None:
+    """Rejected requests (403, 429...) are free and anyone with a public key can send
+    them: they must never count towards the API call guard, nor the review's history."""
+    client = FakeMetrics([])
+    now = datetime(2026, 12, 15, 12, tzinfo=UTC)
+    reader = UsageReader("p", client)
+    reader.api_calls(now - timedelta(hours=1), now)
+    reader.daily_api_calls(7, now)
+    for request in client.requests:
+        assert request["filter"].endswith(' AND metric.label.response_code_class = "2xx"')
+    assert client.requests[0]["filter"] == client.requests[1]["filter"]

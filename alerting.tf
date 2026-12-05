@@ -4,25 +4,40 @@ locals {
     "resource.labels.service_name=(\"${local.kill_switch_name}\" OR \"${local.anti_burst_name}\")",
   ])
 
-  # Two policies, because log-match alerts are rate limited per policy: a
-  # routine error must never swallow the e-mail saying the kill switch acted.
+  # Three policies, because log-match alerts are rate limited per policy: a
+  # routine error must never swallow the e-mail saying the kill switch acted,
+  # and an error repeating every run must not delay a real alert by an hour.
+  # One run's alerts arrive as one log line (log.batched_alerts), so the rate
+  # limit never hides one alert behind another of the same run.
   alert_policies = {
     kill_switch = {
       name     = "Defuse kill switch"
       severity = "CRITICAL"
       period   = "300s"
+      channels = "kill_switch"
+      subject  = "[Defuse] $${log.extracted_label.message}"
       filter   = "${local.functions_logs} AND jsonPayload.defuse_alert=true AND severity=CRITICAL"
     }
     alerts = {
       name     = "Defuse alert"
       severity = "WARNING"
+      period   = "300s"
+      channels = "alerts"
+      subject  = "[Defuse] $${log.extracted_label.message}"
+      filter   = "${local.functions_logs} AND jsonPayload.defuse_alert=true AND severity=WARNING"
+    }
+    errors = {
+      name     = "Defuse error"
+      severity = "ERROR"
+      # An error usually repeats every run until fixed: once an hour is enough.
       period   = "3600s"
-      # Defuse alerts and errors, plus scheduler failures: if the anti-burst
-      # function rejects or fails the call, only the scheduler logs it.
+      channels = "alerts"
+      subject  = "[Defuse] Error on ${var.project_id}: $${log.extracted_label.message}"
+      # Function errors, plus scheduler failures: if a function rejects or
+      # fails the call, only the scheduler logs it.
       filter = join(" OR ", [
-        # Everything except what the kill_switch policy already sends.
-        "(${local.functions_logs} AND (jsonPayload.defuse_alert=true OR severity>=ERROR) AND NOT (jsonPayload.defuse_alert=true AND severity=CRITICAL))",
-        "(resource.type=\"cloud_scheduler_job\" AND resource.labels.job_id=\"${local.anti_burst_name}\" AND severity>=ERROR)",
+        "(${local.functions_logs} AND severity>=ERROR AND NOT jsonPayload.defuse_alert=true)",
+        "(resource.type=\"cloud_scheduler_job\" AND resource.labels.job_id=(\"${local.anti_burst_name}\" OR \"defuse-ai-review\") AND severity>=ERROR)",
       ])
     }
   }
@@ -62,7 +77,7 @@ resource "google_monitoring_alert_policy" "defuse" {
   display_name          = each.value.name
   combiner              = "OR"
   severity              = each.value.severity
-  notification_channels = local.channels[each.key]
+  notification_channels = local.channels[each.value.channels]
   user_labels           = local.labels
 
   conditions {
@@ -72,6 +87,8 @@ resource "google_monitoring_alert_policy" "defuse" {
       filter = each.value.filter
       label_extractors = {
         function = "EXTRACT(resource.labels.service_name)"
+        # What Defuse saw and did, in the e-mail itself.
+        message = "EXTRACT(jsonPayload.message)"
       }
     }
   }
@@ -86,12 +103,14 @@ resource "google_monitoring_alert_policy" "defuse" {
 
   documentation {
     mime_type = "text/markdown"
-    subject   = "[Defuse] Alert on project ${var.project_id}"
+    subject   = each.value.subject
     content   = <<-EOT
-      Defuse emitted an alert or an error on project **${var.project_id}** (function: `$${log.extracted_label.function}`).
+      **$${log.extracted_label.message}**
+
+      Project **${var.project_id}**, function `$${log.extracted_label.function}`.
 
       What to check:
-      1. Open Logs Explorer with the filter of this policy and read `jsonPayload.message` of the matching entries: it says what Defuse saw (cost, budget, estimate) and what it did.
+      1. The details (per-SKU or per-API breakdown) are in the matching log entries: open Logs Explorer with the filter of this policy.
       2. If the kill switch ran with action `${var.action}`, check the project's billing status (Billing > Account management) before re-enabling anything.
       3. If the entry is an error (severity ERROR or higher), the kill switch may NOT have run: check the function logs and the project's spend immediately, and act manually if needed.
     EOT

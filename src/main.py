@@ -96,6 +96,21 @@ def anti_burst(request: Any) -> tuple[dict[str, Any], int]:
     )
     now = datetime.now(UTC)
     body = request.get_json(silent=True) if request is not None else None
+    with log.batched_alerts():
+        return _anti_burst(
+            settings=settings, state=state, usage=usage, guard=guard, body=body, now=now
+        )
+
+
+def _anti_burst(
+    *,
+    settings: Settings,
+    state: State,
+    usage: UsageReader,
+    guard: AntiBurst,
+    body: Any,
+    now: datetime,
+) -> tuple[dict[str, Any], int]:
     if isinstance(body, dict) and body.get("task") == "review":
         if not settings.ai_review:
             log.warning("Gemini review requested but not enabled (ai_review_enabled).")

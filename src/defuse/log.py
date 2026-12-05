@@ -2,15 +2,23 @@
 
 `alert()` marks a log line with `defuse_alert=true`: the OpenTofu module turns
 those lines (and anything at ERROR or above) into e-mail notifications.
+
+Alert policies send at most one notification per period: two alerts of the
+same run would show as one, and the other would be lost. Inside
+`batched_alerts()`, a run's alerts are held and sent as a single line.
 """
 
 import json
 import logging
 import os
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
 _logger = logging.getLogger("defuse")
+_batch: ContextVar[list[tuple[str, dict[str, Any]]] | None] = ContextVar("batch", default=None)
 
 
 class _JsonFormatter(logging.Formatter):
@@ -61,4 +69,26 @@ def error(message: str, exc_info: bool = False, **fields: Any) -> None:
 
 def alert(message: str, *, critical: bool = False, **fields: Any) -> None:
     """Log a line that is e-mailed to the configured recipients."""
+    pending = _batch.get()
+    if pending is not None and not critical:  # critical ones have their own policy
+        pending.append((message, fields))
+        return
     _log(logging.CRITICAL if critical else logging.WARNING, message, defuse_alert=True, **fields)
+
+
+@contextmanager
+def batched_alerts() -> Iterator[None]:
+    """Hold the alerts raised inside, and send them as one line at the end (even on error)."""
+    token = _batch.set([])
+    try:
+        yield
+    finally:
+        pending = _batch.get() or []
+        _batch.reset(token)
+        if len(pending) == 1:
+            alert(pending[0][0], **pending[0][1])
+        elif pending:
+            alert(
+                f"{len(pending)} alerts: " + " | ".join(message for message, _ in pending),
+                alerts=[{"message": message, **fields} for message, fields in pending],
+            )

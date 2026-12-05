@@ -67,9 +67,7 @@ locals {
     DEFUSE_FIRESTORE_DATABASE         = google_firestore_database.state.name
     # billingAccounts/A/budgets/B -> B. The kill switch ignores messages from
     # any other budget, so publishing to the topic is not enough to trigger it.
-    DEFUSE_BUDGET_ID             = element(split("/", google_billing_budget.this.name), 3)
-    DEFUSE_CATALOG_REFRESH_HOURS = tostring(var.catalog_refresh_hours)
-    LOG_LEVEL                    = var.log_level
+    DEFUSE_BUDGET_ID = element(split("/", google_billing_budget.this.name), 3)
   }
 }
 
@@ -193,11 +191,12 @@ resource "google_cloud_run_v2_service_iam_member" "anti_burst_invoker" {
 resource "google_cloud_scheduler_job" "anti_burst" {
   count = var.anti_burst_enabled ? 1 : 0
 
-  project          = var.project_id
-  region           = var.region
-  name             = local.anti_burst_name
-  description      = "Triggers the Defuse anti-burst check."
-  schedule         = var.anti_burst_schedule
+  project     = var.project_id
+  region      = var.region
+  name        = local.anti_burst_name
+  description = "Triggers the Defuse anti-burst check."
+  # Every 5 minutes: usage metrics lag about as much, so more often adds little.
+  schedule         = "*/5 * * * *"
   time_zone        = "Etc/UTC"
   attempt_deadline = "320s"
   # Explicit, so a deploy resumes a job paused by hand (After the kill switch
@@ -225,11 +224,13 @@ resource "google_cloud_scheduler_job" "anti_burst" {
 resource "google_cloud_scheduler_job" "ai_review" {
   count = local.ai_review ? 1 : 0
 
-  project          = var.project_id
-  region           = var.region
-  name             = "defuse-ai-review"
-  description      = "Triggers the daily Defuse review by Gemini (advice only)."
-  schedule         = var.ai_review_schedule
+  project     = var.project_id
+  region      = var.region
+  name        = "defuse-ai-review"
+  description = "Triggers the daily Defuse review by Gemini (advice only)."
+  # Daily, off the 5-minute grid: it shares the anti-burst function, which
+  # runs one request at a time.
+  schedule         = "2 7 * * *"
   time_zone        = "Etc/UTC"
   attempt_deadline = "320s"
 

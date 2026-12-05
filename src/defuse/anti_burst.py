@@ -12,6 +12,11 @@ The API call guard runs first when enabled: it counts every Google API request
 made in the project over the last N hours (priced or not, from any caller) and
 alerts, or triggers the kill switch, above a limit. It catches what the cost
 estimate cannot see: a leaked API key on an unwatched API, a runaway loop.
+
+Self-checks: Defuse itself reads Firestore and calls Google APIs on every run,
+so over an hour both metrics must show at least its own usage. If one shows
+nothing for an hour of runs, Defuse is blind (a metric renamed, a role lost):
+it says so, instead of estimating 0 and looking healthy.
 """
 
 from collections.abc import Sequence
@@ -29,6 +34,11 @@ from defuse.usage import BILLING_TZ, UsageReader, billing_month_start
 
 # Cloud Monitoring keeps usage metrics for 6 weeks.
 MAX_ROLLING_HOURS = 31 * 24
+# Every run reads Firestore (at least the price cache): this family must see it.
+CANARY_FAMILY = "firestore_reads"
+# How long a self-check must see nothing before alerting: covers a fresh deploy,
+# a paused guard that resumes, and the few minutes metrics take to arrive.
+BLIND_AFTER = timedelta(hours=1)
 
 
 def money(amount: float) -> str:
@@ -114,6 +124,7 @@ class AntiBurst:
         if unpriced:
             report["unpriced"] = list(unpriced.values())
             report["exceeded"] |= self._unpriced(list(unpriced.values()), now)
+        self._canary(now)
         return report
 
     def _windows(self, now: datetime) -> list[Window]:
@@ -186,6 +197,13 @@ class AntiBurst:
             for api, calls in sorted(per_api.items(), key=lambda kv: -kv[1])[:10]
         ]
         exceeded = total >= limit
+        self._watch_blind(
+            "api_calls",
+            seen=total,
+            now=now,
+            what=f"Cloud Monitoring shows no Google API call at all over the {label}, not even"
+            " Defuse's own (about 150 an hour): the API call guard is blind.",
+        )
         log.info(
             f"API calls ({label}): {total:,.0f} / {limit:,.0f}",
             window="api_calls",
@@ -293,6 +311,49 @@ class AntiBurst:
                     **item,
                 )
         return False
+
+    def _canary(self, now: datetime) -> None:
+        """Firestore reads over the last hour: at least Defuse's own, or it is blind."""
+        family = next((f for f in self.families if f.name == CANARY_FAMILY), None)
+        if family is None:
+            return
+        try:
+            reads = sum(s.total for s in self.usage.between(family, now - BLIND_AFTER, now))
+        except Exception:
+            log.error("Cannot read the Firestore canary from Cloud Monitoring.", exc_info=True)
+            return
+        self._watch_blind(
+            CANARY_FAMILY,
+            seen=reads,
+            now=now,
+            what="Cloud Monitoring shows no Firestore read in the last hour, not even Defuse's"
+            " own: usage is not reaching Defuse, so the cost estimate is blind (it reads 0).",
+        )
+
+    def _watch_blind(self, check: str, *, seen: float, now: datetime, what: str) -> None:
+        """Alert (once a day) when `check` has seen no usage at all for BLIND_AFTER."""
+        try:
+            since = self.state.blind_since(check)
+            if seen > 0:
+                if since is not None:
+                    self.state.set_blind(check, None)
+                return
+            if since is None:
+                self.state.set_blind(check, now)
+                return
+        except Exception:
+            log.error("Cannot read the self-check state from Firestore.", exc_info=True)
+            return
+        if now - since < BLIND_AFTER:
+            return
+        if self._first(f"blind:{check}", f"{now.astimezone(BILLING_TZ):%Y-%m-%d}", now):
+            log.alert(
+                f"Defuse is blind on {self.settings.project_id}: {what} A metric may have been"
+                " renamed, or the service account lost roles/monitoring.viewer. Check the"
+                " Defuse logs, and update Defuse.",
+                check=check,
+                blind_since=since.isoformat(),
+            )
 
     def _first(self, key: str, period: str, now: datetime) -> bool:
         """True the first time `key` is seen in `period` (fails open)."""

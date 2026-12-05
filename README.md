@@ -149,6 +149,7 @@ You get an e-mail when:
 - a watched SKU changes price;
 - some usage cannot be priced (for example a model with no SKU yet), because that usage is then **not** counted;
 - Defuse loses a role it needs to act (checked every 5 minutes, e-mailed once a day);
+- Defuse goes blind: Cloud Monitoring no longer shows even its own Firestore reads or API calls for an hour (a metric renamed, a role lost), so an estimate of 0 would look healthy;
 - Defuse itself fails, or stops running: no budget notification for a day, or no anti-burst run for an hour.
 
 **Slack and other channels.** Create the channel once in the console (*Monitoring > Alerting > Edit notification channels*: Slack, Google Chat, PagerDuty, SMS, webhook...), get its full name (`gcloud beta monitoring channels list --format 'value(name, displayName)'`), and route Defuse alerts to it by kind: `all`, `kill_switch` (Defuse acted, or failed to), `alerts` (warnings and errors) or `silence` (Defuse stopped running). `alert_emails` still get everything, including Google's budget e-mails, which stay e-mail only.

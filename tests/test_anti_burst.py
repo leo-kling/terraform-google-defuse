@@ -504,3 +504,61 @@ def test_permission_check_failure_does_not_stop_the_guard(store: MemoryStore, lo
     kill_switch.missing = RuntimeError("resource manager down")
     assert guard.run(NOW)["exceeded"]
     assert kill_switch.reasons
+
+
+# --- Self-checks: blind metrics ----------------------------------------------------------
+
+CANARY = Family(
+    name="firestore_reads", service_id="SVC", matches=lambda d: d.startswith("Reads"), metric="m3"
+)
+
+
+def blind_alerts(logs: Logs) -> list[dict[str, Any]]:
+    return [a for a in logs.alerts if "Defuse is blind" in a["message"]]
+
+
+def test_canary_alerts_after_an_hour_without_firestore_reads(
+    store: MemoryStore, logs: Logs
+) -> None:
+    guard, kill_switch, _ = make(store, {}, families=(CANARY,))
+    guard.run(NOW)  # fresh deploy: metrics may simply not be there yet
+    guard.run(NOW + timedelta(minutes=55))
+    assert blind_alerts(logs) == []
+    guard.run(NOW + timedelta(minutes=60))
+    guard.run(NOW + timedelta(minutes=65))
+    [alert] = blind_alerts(logs)
+    assert "no Firestore read in the last hour" in alert["message"]
+    assert alert["check"] == "firestore_reads"
+    assert kill_switch.reasons == []  # a self-check never cuts billing
+
+
+def test_canary_resets_as_soon_as_reads_come_back(store: MemoryStore, logs: Logs) -> None:
+    usage: dict[str, list[Series]] = {}
+    guard, _, _ = make(store, usage, families=(CANARY,))
+    guard.run(NOW)
+    usage["firestore_reads@1"] = [Series({}, 12)]
+    guard.run(NOW + timedelta(minutes=10))
+    assert store.docs["health"] == {}
+    usage.clear()
+    guard.run(NOW + timedelta(minutes=40))
+    guard.run(NOW + timedelta(minutes=80))  # blind for 40 minutes only
+    assert blind_alerts(logs) == []
+
+
+def test_canary_failure_does_not_stop_the_run(store: MemoryStore, logs: Logs) -> None:
+    guard, _, _ = make(store, {}, families=(CANARY, FAMILY), broken={"firestore_reads"})
+    report = guard.run(NOW)
+    assert report["windows"]
+    assert any("Firestore canary" in e["message"] for e in logs.errors)
+
+
+def test_api_call_guard_alerts_when_it_sees_no_call_at_all(store: MemoryStore, logs: Logs) -> None:
+    usage = {"api_calls": [Series({"service": "firestore.googleapis.com"}, 0)]}
+    guard, _, _ = make(store, usage, monthly_percent=None, api_calls_limit=1000)
+    guard.run(NOW)
+    guard.run(NOW + timedelta(hours=1))
+    [alert] = blind_alerts(logs)
+    assert "API call guard is blind" in alert["message"]
+    usage["api_calls"] = [Series({"service": "firestore.googleapis.com"}, 150)]
+    guard.run(NOW + timedelta(hours=2))
+    assert store.docs["health"] == {}

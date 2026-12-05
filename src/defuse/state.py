@@ -3,6 +3,7 @@
 - `state/catalog`: last resolved SKUs per family (one compressed blob, so a run
   costs a single read).
 - `state/alerts`: when each alert key last fired, to avoid repeating e-mails.
+- `state/health`: since when a self-check has seen no usage at all ("blind").
 - `sku_changes/*`: append-only history of price changes and new/removed SKUs.
 """
 
@@ -79,6 +80,20 @@ class State:
     def sent_alerts(self) -> dict[str, str]:
         """Alert key -> the period it was last sent for ('2026-12', '2026-12-04')."""
         return dict((self._store.get("alerts") or {}).get("sent", {}))
+
+    def blind_since(self, check: str) -> datetime | None:
+        """Since when `check` has seen no usage, or None if it sees some."""
+        since: datetime | None = (self._store.get("health") or {}).get(check)
+        return since
+
+    def set_blind(self, check: str, since: datetime | None) -> None:
+        """Written only when a check changes state, not on every run."""
+        doc = dict(self._store.get("health") or {})
+        if since is None:
+            doc.pop(check, None)
+        else:
+            doc[check] = since
+        self._store.set("health", doc)
 
     def should_alert(self, key: str, now: datetime, period_key: str) -> bool:
         """True once per (key, period): e.g. period_key='2026-12' -> once a month."""

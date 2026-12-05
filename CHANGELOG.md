@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [1.0.0] - Unreleased
 
-A rewrite from scratch, and a new name. Tested end to end on five new projects: the anti-burst guard (monthly and rolling windows) and a budget notification both unlinked billing, `SHUTDOWN` deleted a project, the API call guard acted and alerted, a notification from another budget was ignored, two projects were protected from one `for_each`, and `mise run setup` set up a project from scratch. The bugs these runs found were fixed before release.
+A rewrite from scratch, and a new name. Tested end to end on eleven new projects and a sandbox: the anti-burst guard (monthly and rolling windows), the API call guard and a budget notification each unlinked billing; `SHUTDOWN` deleted a project, which was then restored; a kill without its role failed, alerted, and succeeded on Pub/Sub's retry once the role was back; the recovery steps brought a project back; notifications from another budget, malformed or about last month were ignored; with `NONE`, limits were e-mailed once per period; two projects were protected from one `for_each`, and `mise run setup` set up projects from scratch. The bugs these runs found were fixed before release.
 
 ### Changed
 - **NoBBomb is now Defuse** (repository `terraform-google-defuse`): the old name reads badly in English. Same idea: defuse the billing bomb.

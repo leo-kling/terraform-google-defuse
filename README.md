@@ -233,7 +233,7 @@ One side effect: Google gives a project's free Firestore quota to the **first da
    gcloud scheduler jobs pause defuse-anti-burst --project=PROJECT --location=REGION
    mise run deploy
    ```
-   While billing is unlinked, Defuse is stopped too (Cloud Run and Cloud Scheduler need billing), and `mise run deploy` refuses to run. If you raised `monthly_budget`, a budget notification arriving before the deploy ends still carries the old amount and cuts billing again: if so, re-link it once the deploy is done.
+   If Google answers "Cloud billing quota exceeded", it limits how often an account links projects: try again a few minutes later (it took 5 in our tests). While billing is unlinked, Defuse is stopped too (Cloud Run and Cloud Scheduler need billing), and `mise run deploy` refuses to run. If you raised `monthly_budget`, a budget notification arriving before the deploy ends still carries the old amount and cuts billing again: if so, re-link it once the deploy is done.
 
 To remove Defuse instead: Google refuses to delete its functions while billing is unlinked (tested), so re-link billing, pause the check as above, then run `mise run destroy` right away. Or delete the project, if you no longer need it.
 

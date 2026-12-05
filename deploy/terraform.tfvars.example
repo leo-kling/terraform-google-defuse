@@ -47,6 +47,13 @@ alert_emails = ["me@example.com"]
 # About a cent a day.
 # ai_review_enabled = true
 
+# Extra channels created in the console (Slack, Google Chat, PagerDuty...), by
+# kind of alert: all, kill_switch, alerts (warnings, errors), silence (Defuse
+# stopped running). alert_emails still get everything.
+# notification_channels = {
+#   all = ["projects/my-project-id/notificationChannels/123"]
+# }
+
 # Turn off the anti-burst function, and with it the API call guard and the
 # Gemini review (budget notifications only).
 # anti_burst_enabled = false

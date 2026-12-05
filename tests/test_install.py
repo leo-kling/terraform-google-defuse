@@ -218,10 +218,31 @@ def test_parse_tfvars_handles_lists_comments_and_literals() -> None:
     }
 
 
+def test_parse_tfvars_reads_maps_and_writes_them_back() -> None:
+    text = """
+    notification_channels = {
+      all         = ["projects/p/notificationChannels/1"]
+      "kill_switch": ["projects/p/notificationChannels/2", "projects/p/notificationChannels/3"],
+    }
+    """
+    channels = {
+        "all": ["projects/p/notificationChannels/1"],
+        "kill_switch": ["projects/p/notificationChannels/2", "projects/p/notificationChannels/3"],
+    }
+    values = install.parse_tfvars(text)
+    assert values == {"notification_channels": channels}
+    # Not asked by the installer: kept, and written back the same.
+    settings = full_settings(kept={"notification_channels": channels})
+    rendered = install.render_tfvars(install.tfvars_values(settings), "EUR")
+    assert install.parse_tfvars(rendered)["notification_channels"] == channels
+    assert install.hcl({"a b": 1}) == '{ "a b" = 1 }'
+
+
 @pytest.mark.parametrize(
     "text",
     [
-        'labels = { team = "x" }',
+        'labels = { team = "x"',
+        "labels = { 5 = 1 }",
         "monthly_budget = var.x * 2",
         "monthly_budget =",
         'alert_emails = ["a"',
@@ -728,7 +749,7 @@ def test_unreadable_tfvars_stops_instead_of_dropping_settings(
 ) -> None:
     google = FakeGoogle()
     env = make_env(tmp_path, google)
-    env.tfvars.write_text("api_calls_limit = { a = 1 }\n")
+    env.tfvars.write_text("api_calls_limit = var.limit * 2\n")
     assert install.main(all_flags(), env) == 1
     assert "Cannot read deploy/terraform.tfvars" in capsys.readouterr().out
     assert google.calls == []

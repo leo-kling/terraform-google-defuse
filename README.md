@@ -129,6 +129,7 @@ Main module variables (all of them are in [`tofu/variables.tf`](tofu/variables.t
 | `api_calls_action` | `ALERT` | `ALERT` (e-mail, once a day) or `KILL` (run `action`) |
 | `unpriced_action` | `ALERT` | Usage of a watched service that Defuse cannot price: `ALERT` (e-mail, once a month) or `KILL` (run `action`) |
 | `ai_review_enabled` | `false` | [Gemini review](#gemini-review): a daily look at the last 8 days, e-mailing a warning if something seems wrong |
+| `notification_channels` | `{}` | [Slack and other channels](#watched-services), by kind of alert, on top of `alert_emails` |
 | `region` | `us-central1` | Where the functions and the Firestore database run |
 
 The anti-burst guard watches the calendar month, a rolling window (for example "no more than $5 in any 24 hours"), or both: the first limit reached triggers the action. A rolling window catches a burst early in the month, long before the monthly budget is in sight.
@@ -149,6 +150,15 @@ You get an e-mail when:
 - some usage cannot be priced (for example a model with no SKU yet), because that usage is then **not** counted;
 - Defuse loses a role it needs to act (checked every 5 minutes, e-mailed once a day);
 - Defuse itself fails, or stops running: no budget notification for a day, or no anti-burst run for an hour.
+
+**Slack and other channels.** Create the channel once in the console (*Monitoring > Alerting > Edit notification channels*: Slack, Google Chat, PagerDuty, SMS, webhook...), get its full name (`gcloud beta monitoring channels list --format 'value(name, displayName)'`), and route Defuse alerts to it by kind: `all`, `kill_switch` (Defuse acted, or failed to), `alerts` (warnings and errors) or `silence` (Defuse stopped running). `alert_emails` still get everything, including Google's budget e-mails, which stay e-mail only.
+
+```hcl
+notification_channels = {
+  all         = ["projects/my-project/notificationChannels/123"]  # Slack
+  kill_switch = ["projects/my-project/notificationChannels/456"]  # PagerDuty
+}
+```
 
 ## API call guard
 

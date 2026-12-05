@@ -162,6 +162,22 @@ variable "unpriced_action" {
   }
 }
 
+variable "notification_channels" {
+  description = "Extra Cloud Monitoring notification channels (Slack, Google Chat, PagerDuty, SMS, webhook...), created beforehand in the protected project, by full name (projects/P/notificationChannels/ID). Keys: all (every Defuse alert), kill_switch (Defuse acted or failed to act), alerts (warnings and errors), silence (Defuse stopped running). alert_emails still get everything."
+  type        = map(list(string))
+  default     = {}
+
+  validation {
+    condition     = alltrue([for k in keys(var.notification_channels) : contains(["all", "kill_switch", "alerts", "silence"], k)])
+    error_message = "notification_channels keys must be all, kill_switch, alerts or silence."
+  }
+
+  validation {
+    condition     = alltrue([for c in flatten(values(var.notification_channels)) : can(regex("^projects/[^/]+/notificationChannels/[^/]+$", c))])
+    error_message = "notification_channels entries must be full channel names: projects/PROJECT/notificationChannels/ID."
+  }
+}
+
 variable "ai_review_enabled" {
   description = "Once a day, ask Gemini (Vertex AI, in the protected project) to review the last 8 days of usage and e-mail a warning if something looks wrong. Advice only: it never triggers the kill switch. About a cent per review. Needs anti_burst_enabled."
   type        = bool

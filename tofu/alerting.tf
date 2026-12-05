@@ -28,6 +28,17 @@ locals {
   }
 }
 
+locals {
+  # alert_emails, plus the extra channels for each kind of alert.
+  channels = {
+    for kind in ["kill_switch", "alerts", "silence"] : kind => distinct(concat(
+      [for c in google_monitoring_notification_channel.email : c.name],
+      lookup(var.notification_channels, "all", []),
+      lookup(var.notification_channels, kind, []),
+    ))
+  }
+}
+
 resource "google_monitoring_notification_channel" "email" {
   for_each = toset(var.alert_emails)
 
@@ -53,7 +64,7 @@ resource "google_monitoring_alert_policy" "defuse" {
   display_name          = each.value.name
   combiner              = "OR"
   severity              = each.value.severity
-  notification_channels = [for c in google_monitoring_notification_channel.email : c.name]
+  notification_channels = local.channels[each.key]
   user_labels           = local.labels
 
   conditions {
@@ -125,7 +136,7 @@ resource "google_monitoring_alert_policy" "silence" {
   display_name          = each.value.name
   combiner              = "OR"
   severity              = "WARNING"
-  notification_channels = [for c in google_monitoring_notification_channel.email : c.name]
+  notification_channels = local.channels.silence
   user_labels           = local.labels
 
   conditions {

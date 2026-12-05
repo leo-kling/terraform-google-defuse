@@ -142,7 +142,7 @@ TOKEN = re.compile(
     |(?P<string>"(?:[^"\\\n]|\\.)*")
     |(?P<number>-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)
     |(?P<word>[A-Za-z_][\w-]*)
-    |(?P<punct>[=\[\],])
+    |(?P<punct>[=\[\],{}:])
     |(?P<other>.)
     """,
     re.VERBOSE | re.DOTALL,
@@ -154,9 +154,9 @@ class TfvarsError(ValueError):
 
 
 def parse_tfvars(text: str) -> dict[str, Any]:
-    """`key = value` assignments: strings, numbers, true/false/null and lists of them.
+    """`key = value` assignments: strings, numbers, true/false/null, lists and maps of them.
 
-    Anything else (maps, expressions, heredocs) raises TfvarsError.
+    Anything else (expressions, heredocs) raises TfvarsError.
     """
     tokens = [
         (m.lastgroup or "", m.group()) for m in TOKEN.finditer(text) if m.lastgroup != "space"
@@ -182,19 +182,38 @@ def parse_tfvars(text: str) -> dict[str, Any]:
         if kind == "word" and text in {"true", "false", "null"}:
             return {"true": True, "false": False, "null": None}[text], i + 1
         if text == "[":
-            items: list[Any] = []
-            i += 1
-            while i < len(tokens) and tokens[i][1] != "]":
-                item, i = value_at(i)
-                items.append(item)
-                if i < len(tokens) and tokens[i][1] == ",":
-                    i += 1
-                elif i < len(tokens) and tokens[i][1] != "]":
-                    raise TfvarsError(f"expected , or ] near {tokens[i][1]!r}")
-            if i >= len(tokens):
-                raise TfvarsError("unclosed [")
-            return items, i + 1
+            return items_at(i + 1)
+        if text == "{":
+            return entries_at(i + 1)
         raise TfvarsError(f"unsupported value {text!r}")
+
+    def items_at(i: int) -> tuple[list[Any], int]:
+        """The list whose first item is at i (just after `[`)."""
+        items: list[Any] = []
+        while i < len(tokens) and tokens[i][1] != "]":
+            item, i = value_at(i)
+            items.append(item)
+            if i < len(tokens) and tokens[i][1] == ",":
+                i += 1
+            elif i < len(tokens) and tokens[i][1] != "]":
+                raise TfvarsError(f"expected , or ] near {tokens[i][1]!r}")
+        if i >= len(tokens):
+            raise TfvarsError("unclosed [")
+        return items, i + 1
+
+    def entries_at(i: int) -> tuple[dict[str, Any], int]:
+        """The map whose first key is at i (just after `{`)."""
+        entries: dict[str, Any] = {}
+        while i < len(tokens) and tokens[i][1] != "}":
+            (kind, key), sep = tokens[i], tokens[i + 1] if i + 1 < len(tokens) else ("", "")
+            if kind not in {"word", "string"} or sep[1] not in {"=", ":"}:
+                raise TfvarsError(f"expected `key = value` in a map near {key!r}")
+            entries[json.loads(key) if kind == "string" else key], i = value_at(i + 2)
+            if i < len(tokens) and tokens[i][1] == ",":
+                i += 1
+        if i >= len(tokens):
+            raise TfvarsError("unclosed {")
+        return entries, i + 1
 
     while i < len(tokens):
         (kind, key), equals = tokens[i], tokens[i + 1] if i + 1 < len(tokens) else ("", "")
@@ -214,6 +233,12 @@ def hcl(value: Any) -> str:
         return fmt_number(value)
     if isinstance(value, list | tuple):
         return "[" + ", ".join(hcl(v) for v in value) + "]"
+    if isinstance(value, dict):
+        entries = (
+            f"{k if re.fullmatch(r'[A-Za-z_][\w-]*', k) else hcl(k)} = {hcl(v)}"
+            for k, v in value.items()
+        )
+        return "{ " + ", ".join(entries) + " }"
     return json.dumps(str(value), ensure_ascii=False).replace("${", "$${").replace("%{", "%%{")
 
 

@@ -49,4 +49,6 @@ module "defuse" {
   unpriced_action = var.unpriced_action
 
   ai_review_enabled = var.ai_review_enabled
+
+  notification_channels = var.notification_channels
 }

@@ -82,6 +82,12 @@ variable "unpriced_action" {
   default     = "ALERT"
 }
 
+variable "notification_channels" {
+  description = "Extra notification channels (Slack...) by kind of alert: all, kill_switch, alerts, silence. See tofu/variables.tf."
+  type        = map(list(string))
+  default     = {}
+}
+
 variable "ai_review_enabled" {
   description = "Once a day, Gemini reviews the last 8 days of usage and e-mails a warning if something looks wrong. Advice only, about a cent a day."
   type        = bool

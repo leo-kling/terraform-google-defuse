@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [1.0.0] - Unreleased
+## [1.0.0] - 2026-12-05
 
 A rewrite from scratch, and a new name. Tested end to end on eleven new projects and a sandbox: the anti-burst guard (monthly and rolling windows), the API call guard and a budget notification each unlinked billing; `SHUTDOWN` deleted a project, which was then restored; a kill without its role failed, alerted, and succeeded on Pub/Sub's retry once the role was back; the recovery steps brought a project back; notifications from another budget, malformed or about last month were ignored; with `NONE`, limits were e-mailed once per period; two projects were protected from one `for_each`, and `mise run setup` set up projects from scratch. The bugs these runs found were fixed before release.
 

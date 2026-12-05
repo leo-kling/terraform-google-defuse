@@ -245,6 +245,7 @@ def full_settings(**overrides: Any) -> install.Settings:
         api_calls_limit=100_000,
         api_calls_window_hours=2,
         api_calls_action="KILL",
+        unpriced_action="KILL",
         ai_review=True,
         kept={"billing_account": "0123AB-4567CD-89EF01", "anti_burst_enabled": False, "x": 1},
     )
@@ -338,7 +339,7 @@ def test_other_parsers() -> None:
     assert install.parse_calls("100,000") == install.parse_calls("100_000") == 100_000
     assert install.parse_hours("24") == 24
     assert install.parse_action("shutdown") == "SHUTDOWN"
-    assert install.parse_api_calls_action("kill") == "KILL"
+    assert install.parse_guard_action("kill") == "KILL"
     for parse, bad in [
         (install.parse_region, "europe"),
         (install.parse_calls, "1.5"),
@@ -346,7 +347,7 @@ def test_other_parsers() -> None:
         (install.parse_hours, "0.5"),
         (install.parse_hours, "745"),
         (install.parse_action, "DELETE"),
-        (install.parse_api_calls_action, "NONE"),
+        (install.parse_guard_action, "NONE"),
     ]:
         with pytest.raises(ValueError, match=r"Not a|Must be"):
             parse(bad)
@@ -639,6 +640,7 @@ def test_interactive_run(tmp_path: Path) -> None:
         ("text", None),  # 100000
         ("text", None),  # 1 hour
         ("select", "KILL"),
+        ("select", None),  # unpriced usage: ALERT
         ("confirm", False),  # no Gemini review
         ("confirm", False),  # don't deploy now
     )
@@ -686,12 +688,15 @@ def test_interactive_flags_skip_their_questions(tmp_path: Path) -> None:
         "off",
         "--ai-review",
         "off",
+        "--unpriced-action",
+        "kill",
     ]
     prompter.answers.insert(0, ("confirm", True))  # enable APIs
     assert install.main(argv, env) == 0
     assert prompter.answers == []
     assert runner.ran("tofu") == install.tofu_commands(yes=False)
     assert 'action = "SHUTDOWN"' in env.tfvars.read_text()
+    assert 'unpriced_action = "KILL"' in env.tfvars.read_text()
 
 
 def test_switching_project_with_a_live_state_asks_first(tmp_path: Path) -> None:

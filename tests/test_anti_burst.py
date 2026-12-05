@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 
 from defuse.anti_burst import AntiBurst, money
-from defuse.config import Action, ApiCallsAction, Settings
+from defuse.config import Action, GuardAction, Settings
 from defuse.families import Family
 from defuse.pricing import Sku, Tier
 from defuse.state import CatalogSnapshot, State
@@ -82,7 +82,8 @@ def make(
     monthly_percent: float | None = 100.0,
     rolling_limit: float | None = None,
     api_calls_limit: float | None = None,
-    api_calls_action: ApiCallsAction = ApiCallsAction.ALERT,
+    api_calls_action: GuardAction = GuardAction.ALERT,
+    unpriced_action: GuardAction = GuardAction.ALERT,
 ) -> tuple[AntiBurst, FakeKillSwitch, FakeCatalog]:
     settings = Settings(
         project_id="p",
@@ -95,6 +96,7 @@ def make(
         api_calls_limit=api_calls_limit,
         api_calls_window_hours=2,
         api_calls_action=api_calls_action,
+        unpriced_action=unpriced_action,
     )
     kill_switch = FakeKillSwitch()
     catalog = FakeCatalog(
@@ -154,6 +156,54 @@ def test_unpriced_usage_alerts_once_a_month(store: MemoryStore, logs: Logs) -> N
     assert unpriced[0]["labels"] == {"model": "x"}
     # And the empty family is reported as a broken rule.
     assert any("No SKU matches family reads" in e["message"] for e in logs.errors)
+
+
+def test_unpriced_usage_kill_runs_the_action(store: MemoryStore, logs: Logs) -> None:
+    guard, kill_switch, _ = make(
+        store,
+        # "other" has no SKU in the catalog: its usage cannot be priced.
+        {"reads": [Series({}, 1)], "other": [Series({"model": "x"}, 10)]},
+        skus=[sku("A", "Reads Iowa", 1e-6)],
+        families=(FAMILY, OTHER),
+        rolling_limit=100,  # two windows see the same usage: one trigger only
+        unpriced_action=GuardAction.KILL,
+    )
+    report = guard.run(NOW)
+    assert report["exceeded"]
+    assert report["unpriced"] == [{"family": "other", "labels": {"model": "x"}, "usage": 10}]
+    [reason] = kill_switch.reasons
+    assert "cannot price" in reason
+    assert "other {'model': 'x'} (10)" in reason
+    assert not [a for a in logs.alerts if "cannot price" in a["message"]]
+
+
+def test_unpriced_usage_kill_with_action_none_only_alerts(store: MemoryStore, logs: Logs) -> None:
+    guard, kill_switch, _ = make(
+        store,
+        {"reads": [Series({"model": "x"}, 10)]},
+        skus=[sku("C", "Other", 1.0)],
+        families=(FAMILY, OTHER),
+        action=Action.NONE,
+        unpriced_action=GuardAction.KILL,
+    )
+    report = guard.run(NOW)
+    guard.run(NOW + timedelta(minutes=5))
+    assert not report["exceeded"]
+    assert kill_switch.reasons == []
+    assert len([a for a in logs.alerts if "cannot price" in a["message"]]) == 1
+
+
+def test_window_kill_skips_unpriced_check(store: MemoryStore) -> None:
+    guard, kill_switch, _ = make(
+        store,
+        {"reads": [Series({}, 5_000_000)], "other": [Series({"model": "x"}, 1)]},
+        families=(FAMILY, OTHER),
+        skus=[sku("A", "Reads Iowa", 2e-6)],
+        unpriced_action=GuardAction.KILL,
+    )
+    guard.run(NOW)
+    assert len(kill_switch.reasons) == 1
+    assert "anti-burst estimate" in kill_switch.reasons[0]
 
 
 def test_catalog_is_cached_between_refreshes(store: MemoryStore) -> None:
@@ -368,7 +418,7 @@ def test_api_calls_alert_only_never_kills(store: MemoryStore, logs: Logs) -> Non
 
 def test_api_calls_kill_triggers_and_skips_costs(store: MemoryStore) -> None:
     guard, kill_switch, catalog = make(
-        store, CALLS, api_calls_limit=500, api_calls_action=ApiCallsAction.KILL
+        store, CALLS, api_calls_limit=500, api_calls_action=GuardAction.KILL
     )
     report = guard.run(NOW)
     assert report["exceeded"]
@@ -381,7 +431,7 @@ def test_api_calls_kill_triggers_and_skips_costs(store: MemoryStore) -> None:
 
 def test_api_calls_kill_with_action_none_only_alerts(store: MemoryStore, logs: Logs) -> None:
     guard, kill_switch, _ = make(
-        store, CALLS, api_calls_limit=500, api_calls_action=ApiCallsAction.KILL, action=Action.NONE
+        store, CALLS, api_calls_limit=500, api_calls_action=GuardAction.KILL, action=Action.NONE
     )
     guard.run(NOW)
     assert kill_switch.reasons == []

@@ -13,8 +13,8 @@ class Action(StrEnum):
     NONE = "NONE"  # alert only
 
 
-class ApiCallsAction(StrEnum):
-    """What the API call guard does when the project makes too many calls."""
+class GuardAction(StrEnum):
+    """What a guard does when it trips: too many API calls, or usage it cannot price."""
 
     ALERT = "ALERT"  # e-mail only
     KILL = "KILL"  # run the configured Action
@@ -35,7 +35,10 @@ class Settings:
     # the last N hours, whatever the service, priced or not.
     api_calls_limit: float | None = None
     api_calls_window_hours: float = 1.0
-    api_calls_action: ApiCallsAction = ApiCallsAction.ALERT
+    api_calls_action: GuardAction = GuardAction.ALERT
+    # Usage of a watched service that no catalog SKU matches (so not counted in
+    # the estimate): e-mail once a month (ALERT), or run the action (KILL).
+    unpriced_action: GuardAction = GuardAction.ALERT
     # Optional daily review of the usage by Gemini (advice only, never acts).
     ai_review: bool = False
     ai_review_model: str = "gemini-3.8-flash"
@@ -97,9 +100,8 @@ class Settings:
             anti_burst_rolling_hours=number("DEFUSE_ANTI_BURST_ROLLING_HOURS", 24.0),
             api_calls_limit=optional("DEFUSE_API_CALLS_LIMIT", None),
             api_calls_window_hours=number("DEFUSE_API_CALLS_WINDOW_HOURS", 1.0),
-            api_calls_action=choice(
-                "DEFUSE_API_CALLS_ACTION", ApiCallsAction, ApiCallsAction.ALERT
-            ),
+            api_calls_action=choice("DEFUSE_API_CALLS_ACTION", GuardAction, GuardAction.ALERT),
+            unpriced_action=choice("DEFUSE_UNPRICED_ACTION", GuardAction, GuardAction.ALERT),
             ai_review=env.get("DEFUSE_AI_REVIEW", "").strip().lower() == "on",
             ai_review_model=env.get("DEFUSE_AI_REVIEW_MODEL", "").strip() or "gemini-3.8-flash",
             firestore_database=env.get("DEFUSE_FIRESTORE_DATABASE", "").strip() or "defuse",

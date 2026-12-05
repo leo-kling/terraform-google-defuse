@@ -151,6 +151,17 @@ variable "api_calls_action" {
   }
 }
 
+variable "unpriced_action" {
+  description = "What the anti-burst does with usage it cannot price (a watched service, but no catalog SKU matches, so it is not in the estimate): ALERT (e-mail, once a month per kind of usage) or KILL (run the configured action, even for legitimate usage that is simply not priced yet)."
+  type        = string
+  default     = "ALERT"
+
+  validation {
+    condition     = contains(["ALERT", "KILL"], var.unpriced_action)
+    error_message = "unpriced_action must be ALERT or KILL."
+  }
+}
+
 variable "ai_review_enabled" {
   description = "Once a day, ask Gemini (Vertex AI, in the protected project) to review the last 8 days of usage and e-mail a warning if something looks wrong. Advice only: it never triggers the kill switch. About a cent per review. Needs anti_burst_enabled."
   type        = bool

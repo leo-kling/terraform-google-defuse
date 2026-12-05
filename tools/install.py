@@ -61,7 +61,7 @@ ACTIONS = {
     "SHUTDOWN": "unlinks billing, then DELETES the project (it can be restored for 30 days)",
     "NONE": "alert only: e-mails, never cuts anything",
 }
-API_CALLS_ACTIONS = {
+GUARD_ACTIONS = {
     "ALERT": "e-mail only",
     "KILL": "run the kill switch action",
 }
@@ -105,6 +105,7 @@ VARIABLES = (
     "api_calls_limit",
     "api_calls_window_hours",
     "api_calls_action",
+    "unpriced_action",
     "ai_review_enabled",
 )
 REQUIRED = ("project_id", "monthly_budget", "alert_emails")
@@ -118,6 +119,7 @@ DEFAULTS: dict[str, Any] = {
     "api_calls_limit": None,
     "api_calls_window_hours": 1,
     "api_calls_action": "ALERT",
+    "unpriced_action": "ALERT",
     "ai_review_enabled": False,
 }
 # Not asked: kept as they are in the previous file.
@@ -253,6 +255,11 @@ def comments(values: dict[str, Any], currency: str) -> list[tuple[tuple[str, ...
             " price, like the Gemini API or Maps). ALERT e-mails, KILL runs the action.",
         ),
         (
+            ("unpriced_action",),
+            "Usage Defuse cannot price (no catalog SKU matches it, so it is not in the"
+            " estimate): ALERT e-mails once a month, KILL runs the action.",
+        ),
+        (
             ("ai_review_enabled",),
             "Daily review by Gemini: e-mails a warning if the last 8 days look wrong."
             " Advice only, it never cuts billing.",
@@ -338,7 +345,7 @@ def parse_choice(options: dict[str, str]) -> Callable[[str], str]:
 
 
 parse_action = parse_choice(ACTIONS)
-parse_api_calls_action = parse_choice(API_CALLS_ACTIONS)
+parse_guard_action = parse_choice(GUARD_ACTIONS)
 
 
 def validator(parse: Callable[[str], Any]) -> Callable[[str], bool | str]:
@@ -368,7 +375,8 @@ def prefill_from(existing: dict[str, Any]) -> dict[str, Any]:
         "anti_burst_rolling_hours": parse_hours,
         "api_calls_limit": parse_calls,
         "api_calls_window_hours": parse_hours,
-        "api_calls_action": parse_api_calls_action,
+        "api_calls_action": parse_guard_action,
+        "unpriced_action": parse_guard_action,
     }
     found: dict[str, Any] = {}
     for key, check in checks.items():
@@ -400,6 +408,7 @@ class Settings:
     api_calls_limit: int | None = None
     api_calls_window_hours: float = 1
     api_calls_action: str = "ALERT"
+    unpriced_action: str = "ALERT"
     ai_review: bool = False
     # Not asked (billing_account, anti_burst_enabled, variables added by hand):
     # written back as they were.
@@ -423,6 +432,7 @@ def tfvars_values(settings: Settings) -> dict[str, Any]:
         values["api_calls_limit"] = settings.api_calls_limit
         values["api_calls_window_hours"] = settings.api_calls_window_hours
         values["api_calls_action"] = settings.api_calls_action
+    values["unpriced_action"] = settings.unpriced_action
     values["ai_review_enabled"] = settings.ai_review
     # A guard that is on is written whole, even when its window keeps the default.
     shown = {*REQUIRED, *(k for k in values if k.startswith(("anti_burst_rolling", "api_calls")))}
@@ -904,6 +914,7 @@ class Installer:
 
         rolling_limit, rolling_hours = self.ask_rolling(prefill, budget, currency, text)
         calls_limit, calls_hours, calls_action = self.ask_api_calls(prefill, action, text)
+        unpriced_action = self.ask_unpriced(prefill, action)
         ai_review = self.ask_ai_review(prefill)
         return Settings(
             project_id=project,
@@ -916,6 +927,7 @@ class Installer:
             api_calls_limit=calls_limit,
             api_calls_window_hours=calls_hours,
             api_calls_action=calls_action,
+            unpriced_action=unpriced_action,
             ai_review=ai_review,
             kept=kept,
         )
@@ -1021,10 +1033,28 @@ class Installer:
         if args.api_calls_action is not None:
             kind = args.api_calls_action
         elif self.env.interactive:
-            choices = dict(API_CALLS_ACTIONS)
+            choices = dict(GUARD_ACTIONS)
             choices["KILL"] = f"run the kill switch action ({action})"
             kind = prompter.select("When the API call limit is reached:", choices, kind)
         return limit, hours, kind
+
+    def ask_unpriced(self, prefill: dict[str, Any], action: str) -> str:
+        current: str = prefill.get("unpriced_action", DEFAULTS["unpriced_action"])
+        if self.args.unpriced_action is not None:
+            return str(self.args.unpriced_action)
+        if not self.env.interactive or action == "NONE":
+            return current  # with NONE, KILL only alerts too: nothing to choose
+        console.print(
+            "\n[bold]Usage Defuse cannot price[/]: a watched service is used, but no price in"
+            " the catalog matches (a model or SKU Defuse does not know yet). It is left out of"
+            " the estimate. KILL is the safe choice for a sandbox, but it also cuts legitimate"
+            " usage that is simply not priced yet."
+        )
+        choices = {
+            "ALERT": "e-mail once a month, keep running",
+            "KILL": f"run the kill switch action ({action})",
+        }
+        return self.env.prompter.select("When Defuse sees usage it cannot price:", choices, current)
 
     def ask_ai_review(self, prefill: dict[str, Any]) -> bool:
         current: bool = prefill.get("ai_review_enabled", DEFAULTS["ai_review_enabled"])
@@ -1102,9 +1132,13 @@ def summary(settings: Settings, billing: Billing) -> Panel:
             "API call guard",
             f"{settings.api_calls_limit:,} calls over"
             f" {fmt_number(settings.api_calls_window_hours)} h:"
-            f" {settings.api_calls_action} ({API_CALLS_ACTIONS[settings.api_calls_action]})"
+            f" {settings.api_calls_action} ({GUARD_ACTIONS[settings.api_calls_action]})"
             if settings.api_calls_limit is not None
             else "[dim]off[/]",
+        ),
+        (
+            "Unpriced usage",
+            f"{settings.unpriced_action} ({GUARD_ACTIONS[settings.unpriced_action]})",
         ),
         ("Gemini review", "daily" if settings.ai_review else "[dim]off[/]"),
         ("Cost of Defuse", "usually nothing, or a few cents a month"),
@@ -1206,7 +1240,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     add("--rolling-hours", type=flag(parse_hours), help="rolling window length (default 24)")
     add("--api-calls-limit", type=flag(parse_calls, can_be_off=True), help="calls, or off")
     add("--api-calls-window-hours", type=flag(parse_hours), help="default 1")
-    add("--api-calls-action", type=flag(parse_api_calls_action), help="ALERT (default) or KILL")
+    add("--api-calls-action", type=flag(parse_guard_action), help="ALERT (default) or KILL")
+    add("--unpriced-action", type=flag(parse_guard_action), help="ALERT (default) or KILL")
     add("--ai-review", choices=["on", "off"], help="daily review by Gemini (default off)")
     add("--yes", "-y", action="store_true", help="skip confirmations (and OpenTofu's)")
     add("--no-apply", action="store_true", help="only write deploy/terraform.tfvars")

@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 
 from defuse.budget import InvalidNotificationError, parse
-from defuse.config import Action, ApiCallsAction, Settings
+from defuse.config import Action, GuardAction, Settings
 
 ENV = {
     "DEFUSE_PROJECT_ID": "my-project",
@@ -23,7 +23,8 @@ def test_settings_defaults() -> None:
     assert settings.anti_burst_rolling_limit is None
     assert settings.firestore_database == "defuse"
     assert settings.api_calls_limit is None
-    assert settings.api_calls_action is ApiCallsAction.ALERT
+    assert settings.api_calls_action is GuardAction.ALERT
+    assert settings.unpriced_action is GuardAction.ALERT
     assert settings.ai_review is False
 
 
@@ -60,8 +61,15 @@ def test_settings_api_call_guard() -> None:
     )
     assert settings.api_calls_limit == 100_000
     assert settings.api_calls_window_hours == 6
-    assert settings.api_calls_action is ApiCallsAction.KILL
+    assert settings.api_calls_action is GuardAction.KILL
     assert Settings.from_env({**ENV, "DEFUSE_API_CALLS_LIMIT": "off"}).api_calls_limit is None
+
+
+def test_settings_unpriced_action() -> None:
+    settings = Settings.from_env({**ENV, "DEFUSE_UNPRICED_ACTION": "kill"})
+    assert settings.unpriced_action is GuardAction.KILL
+    with pytest.raises(ValueError, match="DEFUSE_UNPRICED_ACTION must be one of ALERT, KILL"):
+        Settings.from_env({**ENV, "DEFUSE_UNPRICED_ACTION": "PANIC"})
 
 
 def test_settings_ai_review() -> None:

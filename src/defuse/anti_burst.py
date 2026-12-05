@@ -21,7 +21,7 @@ from typing import Any
 
 from defuse import log
 from defuse.catalog import CatalogCache, SkuFetcher, fetch_catalog_skus, price
-from defuse.config import Action, ApiCallsAction, Settings
+from defuse.config import Action, GuardAction, Settings
 from defuse.families import FAMILIES, Family
 from defuse.kill_switch import KillSwitch
 from defuse.state import Catalog, State
@@ -84,8 +84,9 @@ class AntiBurst:
         if not windows:
             return report
         catalog = self.catalog.get(now)
+        unpriced: dict[str, dict[str, Any]] = {}
         for window in windows:
-            total, lines = self._estimate(catalog, window, now)
+            total, lines = self._estimate(catalog, window, now, unpriced)
             exceeded = total >= window.limit
             report["windows"].append(
                 {
@@ -109,7 +110,10 @@ class AntiBurst:
                 report["exceeded"] = True
                 self._exceeded(window, total, now)
                 if self.settings.action is not Action.NONE:
-                    break  # billing is cut: the other window no longer matters
+                    return report  # billing is cut: nothing else matters
+        if unpriced:
+            report["unpriced"] = list(unpriced.values())
+            report["exceeded"] |= self._unpriced(list(unpriced.values()), now)
         return report
 
     def _windows(self, now: datetime) -> list[Window]:
@@ -193,7 +197,7 @@ class AntiBurst:
         if exceeded:
             busiest = ", ".join(f"{t['api']} ({t['calls']:,})" for t in top[:3])
             reason = f"{total:,.0f} API calls ({label}) >= limit {limit:,.0f}, busiest: {busiest}"
-            killed = s.api_calls_action is ApiCallsAction.KILL and s.action is not Action.NONE
+            killed = s.api_calls_action is GuardAction.KILL and s.action is not Action.NONE
             if killed:
                 self.kill_switch.trigger(reason)
             elif self._first("api_calls", f"{now.astimezone(BILLING_TZ):%Y-%m-%d}", now):
@@ -210,8 +214,13 @@ class AntiBurst:
         }
 
     def _estimate(
-        self, catalog: Catalog, window: Window, now: datetime
+        self,
+        catalog: Catalog,
+        window: Window,
+        now: datetime,
+        unpriced: dict[str, dict[str, Any]],
     ) -> tuple[float, list[dict[str, Any]]]:
+        """Estimated cost of the window. Usage without a price goes into `unpriced`."""
         total = 0.0
         lines: list[dict[str, Any]] = []
         failed = 0
@@ -228,7 +237,15 @@ class AntiBurst:
                     continue
                 cost, sku = price(family, series.labels, series.total, catalog)
                 if sku is None:
-                    self._unpriced(family, series.labels, series.total, now)
+                    key = f"{family.name}:" + ",".join(
+                        f"{k}={v}" for k, v in sorted(series.labels.items())
+                    )
+                    seen = unpriced.get(key, {}).get("usage", 0.0)
+                    unpriced[key] = {
+                        "family": family.name,
+                        "labels": series.labels,
+                        "usage": max(seen, series.total),  # windows overlap: keep the widest
+                    }
                     continue
                 total += cost
                 lines.append(
@@ -259,17 +276,23 @@ class AntiBurst:
             return
         self.kill_switch.trigger(reason)
 
-    def _unpriced(
-        self, family: Family, labels: dict[str, str], usage: float, now: datetime
-    ) -> None:
-        key = f"unpriced:{family.name}:" + ",".join(f"{k}={v}" for k, v in sorted(labels.items()))
-        if self._first(key, f"{billing_month_start(now):%Y-%m}", now):
-            log.alert(
-                f"Usage Defuse cannot price, NOT counted in the estimate: {family.name} {labels}",
-                family=family.name,
-                labels=labels,
-                usage=usage,
-            )
+    def _unpriced(self, items: list[dict[str, Any]], now: datetime) -> bool:
+        """Usage Defuse cannot price. Returns True if it ran the kill switch."""
+        s = self.settings
+        what = "; ".join(f"{i['family']} {i['labels']} ({i['usage']:g})" for i in items)
+        if s.unpriced_action is GuardAction.KILL and s.action is not Action.NONE:
+            self.kill_switch.trigger(f"usage Defuse cannot price (unpriced_action KILL): {what}")
+            return True
+        month = f"{billing_month_start(now):%Y-%m}"
+        for item in items:
+            labels = ",".join(f"{k}={v}" for k, v in sorted(item["labels"].items()))
+            if self._first(f"unpriced:{item['family']}:{labels}", month, now):
+                log.alert(
+                    "Usage Defuse cannot price, NOT counted in the estimate:"
+                    f" {item['family']} {item['labels']}",
+                    **item,
+                )
+        return False
 
     def _first(self, key: str, period: str, now: datetime) -> bool:
         """True the first time `key` is seen in `period` (fails open)."""

@@ -198,6 +198,7 @@ class Reviewer:
                 "api_calls_limit": s.api_calls_limit,
                 "api_calls_window_hours": s.api_calls_window_hours,
                 "api_calls_action": s.api_calls_action.value,
+                "unpriced_action": s.unpriced_action.value,
             },
             "estimated_cost_per_day": costs,
             "total_estimated_cost_per_day": [

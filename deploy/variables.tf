@@ -76,6 +76,12 @@ variable "api_calls_action" {
   default     = "ALERT"
 }
 
+variable "unpriced_action" {
+  description = "ALERT (e-mail once a month) or KILL (run the configured action) when the anti-burst sees usage it cannot price."
+  type        = string
+  default     = "ALERT"
+}
+
 variable "ai_review_enabled" {
   description = "Once a day, Gemini reviews the last 8 days of usage and e-mails a warning if something looks wrong. Advice only, about a cent a day."
   type        = bool

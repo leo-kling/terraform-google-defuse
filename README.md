@@ -206,6 +206,8 @@ Once a day, Defuse reads the latest release number on GitHub and e-mails you whe
 
 Usually nothing, or a few cents a month: two small functions, one scheduler job, about a thousand Firestore reads a day and the function images in Artifact Registry. Google plans to charge for alerting from September 2027 at the earliest; Defuse's two "stopped running" alerts would then cost about $0.80 a month.
 
+One side effect: Google gives a project's free Firestore quota to the **first database created** in it. On a project with no Firestore database, that is Defuse's, and a database you create later is billed from its first read (at most $1 to $2 a month for usage within the free quota). Planning to use Firestore there? Create your `(default)` database before installing Defuse; the installer reminds you. To fix it afterwards, going by [Google's rule](https://cloud.google.com/firestore/quotas) (not tested here): `mise run destroy`, create your database, wait five minutes, install again.
+
 ## Limits
 
 - **Not instant.** Metrics lag about 5 minutes and the check runs every 5 minutes, so a burst can run for about 10 minutes before Defuse acts. A single long job, such as a huge BigQuery query, is only counted once it ends.

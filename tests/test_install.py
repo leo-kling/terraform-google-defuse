@@ -1181,3 +1181,49 @@ def test_channels_row() -> None:
     )
     settings.notification_channels = {"silence": [CHAT]}
     assert install.channels_row(settings, {}) == "[dim]e-mail only[/] (+ channels for silence)"
+
+
+# --- Firestore free quota -----------------------------------------------------------------
+
+DATABASES = f"https://firestore.googleapis.com/v1/projects/{PROJECT}/databases"
+
+
+class GoogleWithFirestore(FakeGoogle):
+    def __init__(self, databases: FakeResponse) -> None:
+        super().__init__(enabled=set(install.BOOTSTRAP_APIS))
+        self.databases = databases
+
+    def request(self, method: str, url: str, **kwargs: Any) -> FakeResponse:
+        if url == DATABASES:
+            return self.databases
+        return super().request(method, url, **kwargs)
+
+
+SERVICE_DISABLED = FakeResponse(
+    403, {"error": {"message": "disabled", "details": [{"reason": "SERVICE_DISABLED"}]}}
+)
+
+
+@pytest.mark.parametrize(
+    ("databases", "warned"),
+    [
+        (FakeResponse(200, {}), True),  # API enabled, no database
+        (SERVICE_DISABLED, True),  # API never enabled: no database either
+        (
+            FakeResponse(200, {"databases": [{"name": f"projects/{PROJECT}/databases/(default)"}]}),
+            False,
+        ),
+        (
+            FakeResponse(200, {"databases": [{"name": f"projects/{PROJECT}/databases/defuse"}]}),
+            False,
+        ),
+        (FakeResponse(500, {"error": {"message": "oops"}}), False),  # cannot tell: say nothing
+    ],
+)
+def test_install_warns_that_defuse_takes_the_free_firestore_quota(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], databases: FakeResponse, warned: bool
+) -> None:
+    """Google gives the free quota to the first database created in a project."""
+    env = make_env(tmp_path, GoogleWithFirestore(databases))
+    assert install.main(all_flags("--no-apply"), env) == 0
+    assert ("has no Firestore database yet" in capsys.readouterr().out) is warned

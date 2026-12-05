@@ -64,6 +64,7 @@ from tfvars import (
 SERVICE_USAGE = "https://serviceusage.googleapis.com/v1"
 CLOUD_BILLING = "https://cloudbilling.googleapis.com/v1"
 MONITORING = "https://monitoring.googleapis.com/v3"
+FIRESTORE = "https://firestore.googleapis.com/v1"
 # OpenTofu enables every other API itself, but needs these two to plan at all:
 # reading the project (google_project_service) and its billing account.
 BOOTSTRAP_APIS = ("cloudresourcemanager.googleapis.com", "cloudbilling.googleapis.com")
@@ -502,6 +503,26 @@ def list_channels(session: Session, project: str) -> dict[str, str]:
     return channels
 
 
+def firestore_databases(session: Session, project: str) -> list[str] | None:
+    """Names of the project's Firestore databases. None when it cannot be told."""
+    try:
+        page = call(session, "GET", f"{FIRESTORE}/projects/{project}/databases")
+    except ApiError as exc:
+        # API never enabled: a project that has no database yet.
+        return [] if exc.service_disabled else None
+    return [str(db.get("name", "")) for db in page.get("databases", [])]
+
+
+FREE_TIER_NOTE = (
+    "[yellow]This project has no Firestore database yet.[/] Defuse creates a small one for its"
+    " own state, and Google gives a project's free Firestore quota to the first database"
+    " created. If you plan to use Firestore in this project, create your own (default)"
+    " database first (console > Firestore), then run this again: otherwise your database is"
+    " billed from its first read (about $1 to $2 a month at most for usage within the free"
+    " quota)."
+)
+
+
 def channels_console(project: str) -> str:
     return f"https://console.cloud.google.com/monitoring/alerting/notifications?project={project}"
 
@@ -745,6 +766,8 @@ class Installer:
             )
             currency = ""
         console.print(f"✔ Billing: {account.removeprefix('billingAccounts/')} {currency}".rstrip())
+        if firestore_databases(session, project) == []:
+            console.print(FREE_TIER_NOTE)
         return Billing(account, currency)
 
     # Questions ---------------------------------------------------------------------

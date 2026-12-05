@@ -4,6 +4,10 @@ opentofu = "1.13"
 python = "3.14"
 uv = "latest"
 
+[env]
+# Optional, gitignored: local overrides such as the gcloud project (see .env.example).
+_.file = ".env"
+
 [tasks.login]
 description = "Log in to Google Cloud (gcloud and the credentials OpenTofu uses)"
 run = "gcloud auth login --update-adc"

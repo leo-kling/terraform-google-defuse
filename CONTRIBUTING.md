@@ -10,6 +10,8 @@ uv sync           # Python dependencies, including ruff, mypy and pytest
 mise run check    # everything CI checks, in parallel
 ```
 
+Your gcloud default project points elsewhere? Copy `.env.example` to `.env` (gitignored): mise loads it in this folder only, and gcloud then uses your test project without touching your global configuration.
+
 ## Tools
 
 | Tool | What it does here |

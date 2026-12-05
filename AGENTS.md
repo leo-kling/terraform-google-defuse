@@ -48,4 +48,4 @@ Never edit, commit or print `deploy/terraform.tfvars` (project id, e-mails) or `
   - AI (the Gemini review) may advise, never decide: no kill, and no limit, may depend on a model's answer.
 - To watch a new service, add a `Family` (see [CONTRIBUTING.md](CONTRIBUTING.md#watching-a-new-service)).
 - Every user-facing change updates [CHANGELOG.md](CHANGELOG.md) (the unreleased section at the top) and the README if it changes how Defuse is used.
-- Google trademark rules: the product name is "Defuse". Never put "Google" or "GCP" in a name. "Google Cloud" only in descriptive text.
+- Google trademark rules: the product name is "Defuse". Never put "Google" or "GCP" in a name, except where the registries require it (repository `terraform-google-defuse`, module `leo-kling/defuse/google`). "Google Cloud" only in descriptive text.

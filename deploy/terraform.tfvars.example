@@ -58,6 +58,6 @@ alert_emails = ["me@example.com"]
 # Defuse is out (nothing is sent or installed).
 # update_check_enabled = false
 
-# Turn off the anti-burst function, and with it the API call guard and the
-# Gemini review (budget notifications only).
+# Turn off the anti-burst function, and with it the API call guard, the
+# self-checks, the update notice and the Gemini review (budget notifications only).
 # anti_burst_enabled = false

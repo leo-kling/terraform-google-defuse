@@ -4,7 +4,7 @@ variable "project_id" {
 
   validation {
     condition     = can(regex("^[a-z][a-z0-9-]{4,28}[a-z0-9]$", var.project_id))
-    error_message = "project_id must be a valid GCP project ID (6-30 chars, lowercase letters, digits and hyphens)."
+    error_message = "project_id must be a valid Google Cloud project ID (6-30 chars, lowercase letters, digits and hyphens)."
   }
 }
 
@@ -15,7 +15,7 @@ variable "region" {
 
   validation {
     condition     = can(regex("^[a-z]+-[a-z]+[0-9]+$", var.region))
-    error_message = "region must look like a GCP region, e.g. us-central1 or europe-west1."
+    error_message = "region must look like a Google Cloud region, e.g. us-central1 or europe-west1."
   }
 }
 
@@ -179,7 +179,7 @@ variable "notification_channels" {
 }
 
 variable "update_check_enabled" {
-  description = "Once a day, the anti-burst function reads the latest Defuse release number on GitHub and e-mails when a newer one is out (once, then every 30 days). Nothing is sent or installed."
+  description = "Once a day, the anti-burst function reads the latest Defuse release number on GitHub and e-mails when a newer one is out (once, then every 30 days). Nothing is sent or installed. Needs anti_burst_enabled."
   type        = bool
   default     = true
 }
@@ -270,6 +270,6 @@ variable "labels" {
       for k, v in var.labels :
       can(regex("^[a-z][a-z0-9_-]{0,62}$", k)) && can(regex("^[a-z0-9_-]{0,63}$", v))
     ])
-    error_message = "labels must follow GCP label rules: lowercase keys starting with a letter, lowercase values, at most 63 chars."
+    error_message = "labels must follow Google Cloud label rules: lowercase keys starting with a letter, lowercase values, at most 63 chars."
   }
 }

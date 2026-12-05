@@ -37,7 +37,7 @@ gantt
     Left alone, the loop runs 2 hours and costs $720 : crit, 2026-01-05 10:00, 2h
 
     section Defuse
-    Usage reaches the metrics in ~5 min : 2026-01-05 10:00, 10m
+    Metrics lag ~5 min, checks every 5 min : 2026-01-05 10:00, 10m
     Next check cuts billing after 10 min, about $60 spent : milestone, 2026-01-05 10:10, 0m
 
     section Budget notification
@@ -56,7 +56,7 @@ flowchart LR
   S["Scheduler (every 5 min)"] --> A["anti_burst"]
   M["Cloud Monitoring usage"] --> A
   C["Billing Catalog prices"] --> A
-  A -->|"estimate ≥ limit"| K
+  A -->|"estimate or API calls ≥ limit"| K
   K --> X{{"DISABLE_BILLING / SHUTDOWN / NONE"}}
 ```
 
@@ -113,11 +113,11 @@ module "defuse" {
 }
 ```
 
-**Upgrading from NoBBomb 0.1?** Run `mise destroy` from your NoBBomb checkout first, otherwise both versions would act on the project.
+**Upgrading from NoBBomb 0.1?** Run `mise run destroy` from your NoBBomb checkout first, otherwise both versions would act on the project.
 
 ## Configuration
 
-Main module variables (all of them are in [`variables.tf`](variables.tf)):
+Main module variables, set in `deploy/terraform.tfvars` or as module arguments (all of them are in [`variables.tf`](variables.tf)):
 
 | Variable | Default | |
 |---|---|---|
@@ -125,7 +125,7 @@ Main module variables (all of them are in [`variables.tf`](variables.tf)):
 | `monthly_budget` | *required* | In the billing account currency |
 | `action` | `DISABLE_BILLING` | `DISABLE_BILLING`, `SHUTDOWN` or `NONE` |
 | `alert_emails` | *required* | 1 to 5 addresses for Defuse alerts and budget e-mails |
-| `anti_burst_enabled` | `true` | `false` keeps only the budget notifications (no API call guard, no Gemini review) |
+| `anti_burst_enabled` | `true` | `false` keeps only the budget notifications (no API call guard, self-checks, update notice or Gemini review) |
 | `anti_burst_monthly_percent` | `100` | Trigger when the month-to-date estimate reaches this % of the budget (`null` = off) |
 | `anti_burst_rolling_limit` | `null` (off) | Also trigger when the estimate over the last `anti_burst_rolling_hours` reaches this amount |
 | `anti_burst_rolling_hours` | `24` | Length of the rolling window (1 to 744) |
@@ -133,7 +133,7 @@ Main module variables (all of them are in [`variables.tf`](variables.tf)):
 | `api_calls_window_hours` | `1` | Length of the API call window (1 to 744) |
 | `api_calls_action` | `ALERT` | `ALERT` (e-mail, once a day) or `KILL` (run `action`) |
 | `unpriced_action` | `ALERT` | Usage of a watched service that Defuse cannot price: `ALERT` (e-mail, once a month) or `KILL` (run `action`) |
-| `update_check_enabled` | `true` | E-mail when a newer Defuse release is out ([Updating](#updating)) |
+| `update_check_enabled` | `true` | E-mail when a newer Defuse release is out ([Updating](#updating)); runs in the anti-burst function |
 | `ai_review_enabled` | `false` | [Gemini review](#gemini-review): a daily look at the last 8 days, e-mailing a warning if something seems wrong |
 | `notification_channels` | `{}` | [Slack and other channels](#slack-and-other-channels), by kind of alert, on top of `alert_emails` |
 | `region` | `us-central1` | Where the functions and the Firestore database run |
@@ -150,17 +150,19 @@ The anti-burst guard estimates cost from usage metrics multiplied by live catalo
 
 Nothing is hard-coded per SKU. Each service is described once by a rule in [`families.py`](src/defuse/families.py), and SKUs and prices are re-read from the Cloud Billing Catalog every 6 hours. When several SKUs could apply (regions, Gemini variants), the **most expensive** one is used, at its highest price tier. Free tiers and credits are ignored. The estimate is meant to err high (see [Limits](#limits) for the exceptions).
 
+## Alerts
+
 You get an e-mail when:
 - the kill switch acts;
 - a watched SKU changes price;
 - some usage cannot be priced (for example a model with no SKU yet), because that usage is then **not** counted;
 - Defuse loses a role it needs to act (checked every 5 minutes, e-mailed once a day);
-- Defuse goes blind: Cloud Monitoring no longer shows even its own Firestore reads or API calls for an hour (a metric renamed, a role lost), so an estimate of 0 would look healthy;
+- Defuse goes blind: Cloud Monitoring no longer shows even its own Firestore reads or API calls (a metric renamed, a role lost), so an estimate of 0 would look healthy. E-mailed within about two hours;
 - Defuse itself fails, or stops running: no budget notification for a day, or no anti-burst run for an hour.
 
 ### Slack and other channels
 
-Create the channel once in the console (*Monitoring > Alerting > Edit notification channels*: Slack, Google Chat, PagerDuty, SMS, webhook...), get its full name (`gcloud beta monitoring channels list --format 'value(name, displayName)'`), and route Defuse alerts to it by kind: `all`, `kill_switch` (Defuse acted, or failed to), `alerts` (warnings and errors) or `silence` (Defuse stopped running). `alert_emails` still get everything, including Google's budget e-mails, which stay e-mail only.
+Create the channel once in the console (*Monitoring > Alerting > Edit notification channels*: Slack, Google Chat, PagerDuty, SMS, webhook...), get its full name (`gcloud beta monitoring channels list --project PROJECT --format 'value(name, displayName)'`), and route Defuse alerts to it by kind: `all`, `kill_switch` (Defuse acted, or failed to), `alerts` (warnings and errors) or `silence` (Defuse stopped running). `alert_emails` still get everything, including Google's budget e-mails, which stay e-mail only.
 
 ```hcl
 notification_channels = {
@@ -192,15 +194,15 @@ Gemini **only advises**: it never triggers the kill switch, and if it fails, the
 
 Since October 2026, Google Cloud offers [spend cap budgets](https://cloud.google.com/billing/docs/how-to/budgets-spend-caps): they pause one service in one project once its estimated spend reaches a limit. Only Gemini API, Vertex AI, Cloud Run and Cloud Run functions are covered so far. Use them alongside Defuse, especially for the **Gemini API (AI Studio)**, which the anti-burst guard does not watch: they stop the faulty service only, while Defuse covers the other services and stops the whole project as a last resort.
 
-Defuse will create them for you once the Terraform/OpenTofu `google` provider supports them. That support is [in progress](https://github.com/hashicorp/terraform-provider-google/issues/28575). Until then, set them up in the console (Billing > Budgets & alerts).
+Defuse will create them once the `google` provider supports them ([in progress](https://github.com/hashicorp/terraform-provider-google/issues/28575)); until then, set them up in the console (Billing > Budgets & alerts).
 
 ## Updating
 
-Once a day, Defuse reads the latest release number on GitHub and e-mails you when a newer one is out (then every 30 days until you update). It sends nothing and installs nothing: you choose when to update. Installed with `mise run install`? Run `mise run update`: it checks out the latest release, shows what changed, and deploys after you confirm. Using the module in your own code? Raise its `version`, or let `~> 1.0` pick it up. Turn the e-mail off with `update_check_enabled = false`.
+Once a day, Defuse reads the latest release number on GitHub and e-mails you when a newer one is out (then every 30 days until you update). It sends nothing and installs nothing: you choose when to update. Installed with `mise run install`? Run `mise run update`: it checks out the latest release, links to what changed, and deploys after you confirm. Using the module in your own code? Raise its `version`, or let `~> 1.0` pick it up. Turn the e-mail off with `update_check_enabled = false`.
 
 ## Cost
 
-Usually nothing, or a few cents a month: two small functions, one scheduler job, a few hundred Firestore reads a day and the function images in Artifact Registry. Google plans to charge for alerting from September 2027 at the earliest; Defuse's two "stopped running" alerts would then cost about $0.70 a month.
+Usually nothing, or a few cents a month: two small functions, one scheduler job (two with the Gemini review), a few hundred Firestore reads a day and the function images in Artifact Registry. Google plans to charge for alerting from September 2027 at the earliest; Defuse's two "stopped running" alerts would then cost about $0.70 a month.
 
 ## Limits
 
@@ -208,7 +210,7 @@ Usually nothing, or a few cents a month: two small functions, one scheduler job,
 - **Watched services only** for the cost estimate. Everything else (Gemini API through AI Studio, VMs and GPUs, network egress, Maps or SMS APIs behind a leaked key...) is only caught by the budget notification, hours or a day later, or by the [API call guard](#api-call-guard) when it is a flood of API calls. VMs, GPUs and egress make few calls: restrict your API keys, cap what you can with quotas (for example BigQuery `QueryUsagePerDay`) and use [native spend caps](#native-spend-caps).
 - **One project.** Other projects on the same billing account are not covered, including the ones AI Studio creates for you. Protect each of them ([`for_each`](#quick-start)).
 - **Upper bound.** Usage is priced as its most expensive variant (long-context Gemini, the costliest region), so with cheaper usage the guard fires early. Raise `anti_burst_monthly_percent` or `anti_burst_rolling_limit` if needed.
-- **Can err low.** Gemini is priced at standard text rates: images, audio, video and opt-in Priority requests cost more. Other Vertex AI models (Claude, Llama, Imagen, Veo...) have no rule yet: their usage is e-mailed once a month but **not counted**. Set `unpriced_action = "KILL"` to act on such usage instead, knowing it also cuts legitimate usage that is simply not priced yet (a brand-new model, for example).
+- **Can err low.** Gemini is priced at standard text rates: images, audio, video and opt-in Priority requests cost more. Other Vertex AI models (Claude, Llama, Imagen, Veo...) have no rule yet: their usage is e-mailed once a month but **not counted**. Set `unpriced_action = "KILL"` to act on it instead (it also cuts legitimate usage that is not priced yet).
 - **Cutting billing is not free of side effects.** Usage until then is still billed, Google warns that some resources may be deleted for good, and a project with committed use discounts cannot be unlinked at all. Neither can a project whose billing link is [locked](https://cloud.google.com/billing/docs/how-to/modify-project): unlock it, or Defuse will only report its failure.
 - **Same billing account.** The budget lives on the billing account linked at deploy time. If you move the project to another account, run `mise run deploy` again, or the budget safety net watches the old account.
 - **Not tamper-proof.** Defuse ignores notifications from other budgets, but that is a guard against mistakes, not authentication: anyone who can publish on its topic (Editor, Owner, Pub/Sub Publisher) can fake an overrun and trigger the action. Editors can also run code as Defuse's service account, or change and remove Defuse. It protects you against runaway spend, not against your own admins.
@@ -217,7 +219,7 @@ Usually nothing, or a few cents a month: two small functions, one scheduler job,
 ## After the kill switch fired
 
 1. Find and fix the cause. The alert e-mail points to the logs.
-2. In `terraform.tfvars`, raise the limit that fired (`monthly_budget`, an anti-burst limit or `api_calls_limit`) above the current usage, or set `unpriced_action = "ALERT"` if unpriced usage fired it. Otherwise Defuse cuts billing again within minutes.
+2. In `deploy/terraform.tfvars`, raise the limit that fired (`monthly_budget`, an anti-burst limit or `api_calls_limit`) above the current usage, or set `unpriced_action = "ALERT"` if unpriced usage fired it. Otherwise Defuse cuts billing again within minutes.
 3. With `SHUTDOWN`, first restore the project from [pending deletion](https://console.cloud.google.com/cloud-resource-manager?pendingDeletion=true).
 4. Re-link billing, pause the check right away (it still runs with the old limits), then deploy the new ones, which also resumes the check:
    ```bash

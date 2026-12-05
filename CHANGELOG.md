@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [1.0.0] - Unreleased
 
-A rewrite from scratch, and a new name. Tested end to end on five new projects: the anti-burst guard (monthly and rolling windows) and a budget notification both unlinked billing, `SHUTDOWN` deleted a project, the API call guard acted and alerted, a notification from another budget was ignored, two projects were protected from one `for_each`, and `mise run install` set up a project from scratch. The bugs these runs found were fixed before release.
+A rewrite from scratch, and a new name. Tested end to end on five new projects: the anti-burst guard (monthly and rolling windows) and a budget notification both unlinked billing, `SHUTDOWN` deleted a project, the API call guard acted and alerted, a notification from another budget was ignored, two projects were protected from one `for_each`, and `mise run setup` set up a project from scratch. The bugs these runs found were fixed before release.
 
 ### Changed
 - **NoBBomb is now Defuse** (repository `terraform-google-defuse`): the old name reads badly in English. Same idea: defuse the billing bomb.
@@ -20,14 +20,14 @@ A rewrite from scratch, and a new name. Tested end to end on five new projects: 
 - **Anti-burst windows:** the calendar month, a rolling window (for example "no more than $5 in any 24 hours"), or both.
 - **API call guard** (`api_calls_limit`): counts every successful Google API request of the project over a window, priced or not, and alerts (once a day) or triggers the kill switch above a limit, naming the busiest APIs. It covers what the cost estimate cannot see, such as the Gemini API with an AI Studio key. From the [metrics-based kill switch](https://github.com/leo-kling/gcp-metrics-based-kill-switch) proof of concept.
 - **`unpriced_action`:** usage of a watched service that Defuse cannot price (Claude or Llama on Vertex AI, for example) is e-mailed once a month (`ALERT`, the default), or triggers the kill switch (`KILL`). `KILL` never fires for a service whose prices Defuse failed to find at all: that is a Defuse fault, e-mailed as an error.
-- **`notification_channels`:** send Defuse alerts to Slack, Google Chat, PagerDuty or any Cloud Monitoring channel too, by kind of alert (`all`, `kill_switch`, `alerts`, `silence`). `mise run install` lists the project's channels and recommends one dedicated to Defuse (`--notification-channel`).
+- **`notification_channels`:** send Defuse alerts to Slack, Google Chat, PagerDuty or any Cloud Monitoring channel too, by kind of alert (`all`, `kill_switch`, `alerts`, `silence`). `mise run setup` lists the project's channels and recommends one dedicated to Defuse (`--notification-channel`).
 - **Trend:** once a month, from the 4th day, an e-mail when the month's pace would reach the anti-burst limit before the month ends, with the expected day. Advice only: nothing is cut.
 - **E-mail alerts** when the kill switch acts, some usage cannot be priced, Defuse fails, or Defuse stops running (no budget notification for a day, no anti-burst run for an hour). The subject says what happened (a crash or a scheduler failure, which leaves no message, gets a fixed subject instead of "(null)"), one run's alerts arrive as one e-mail, and a repeating failure is e-mailed at most once an hour (a failing kill: once every two hours), so that Cloud Monitoring's limit of 20 notifications a day per kind of alert is never reached. Price changes are logged and kept in Firestore, not e-mailed.
 - **Self-checks:** every 5 minutes, the anti-burst run checks that Defuse can still unlink billing (or delete the project), and e-mails once a day if a role was removed. It also checks that it is not blind: Cloud Monitoring must show at least its own Firestore reads and API calls, or Defuse says so after one to two hours instead of estimating 0. A failed kill is e-mailed right away as critical, and says whether billing is already cut.
 - **Fewer repeated e-mails:** with `NONE`, an overrun is e-mailed once per period (a month for the budget and the monthly window, a day for the rolling window) instead of every time. An exceeded month that just closed gets one e-mail.
 - Watched services: Firestore (reads, writes, deletes, TTL deletes), BigQuery on-demand queries per location, Gemini on Vertex AI (input and output tokens, thinking tokens included, every Gemini model).
 - Protect several projects with one module instance each (`for_each`).
-- `mise run install`: a guided install. It logs you in, enables the APIs OpenTofu needs, asks five questions (project, budget, action, e-mails, region), offers the advanced settings, writes `terraform.tfvars` and deploys. Run it again to change settings: what you skip keeps its value. Every question also has a flag (`mise run install -- --help`).
+- `mise run setup`: a guided install. It logs you in, enables the APIs OpenTofu needs, asks five questions (project, budget, action, e-mails, region), offers the advanced settings, writes `terraform.tfvars` and deploys. Run it again to change settings: what you skip keeps its value. Every question also has a flag (`mise run setup -- --help`).
 - **Update notice and `mise run update`:** once a day, Defuse reads the latest release number on GitHub and e-mails when a newer one is out (then every 30 days), sending nothing (`update_check_enabled`). `mise run update` checks out the latest release and deploys it after confirmation; a new major version is never installed with `--yes`.
 - `mise run login`: one browser login for gcloud and OpenTofu.
 - `mise run check`: every check in parallel on a live board, in a few seconds (`--fix` formats).
@@ -36,10 +36,10 @@ A rewrite from scratch, and a new name. Tested end to end on five new projects: 
 - `AGENTS.md`: instructions for AI coding agents, to help a user run Defuse safely or to change the code.
 
 ### Fixed
-- `mise run install` right after `gcloud projects create` no longer stops on "Caller does not have required permission to use project": Google refuses a new project for about 2 minutes, and the installer now waits.
+- `mise run setup` right after `gcloud projects create` no longer stops on "Caller does not have required permission to use project": Google refuses a new project for about 2 minutes, and the installer now waits.
 - The installer's summary shows the anti-burst's month window (what acts before the budget notification, and at what amount), the main protection, which it did not mention.
-- `mise run install` refuses an ambiguous amount such as `1,000` or `1.000` instead of reading it as 1 (a kill switch at 1 instead of 1000). `12,5` still means 12.5.
-- `mise run install` stops when `deploy/terraform.tfvars` holds a value it cannot use, naming it, instead of writing the file back without it (in a terminal, it warns and asks again).
+- `mise run setup` refuses an ambiguous amount such as `1,000` or `1.000` instead of reading it as 1 (a kill switch at 1 instead of 1000). `12,5` still means 12.5.
+- `mise run setup` stops when `deploy/terraform.tfvars` holds a value it cannot use, naming it, instead of writing the file back without it (in a terminal, it warns and asks again).
 - `monthly_budget` must be at least 0.01: below, the budget rounded to zero and never fired.
 - A deploy now resumes the anti-burst check paused during the recovery steps, as the README says; it used to stay paused.
 

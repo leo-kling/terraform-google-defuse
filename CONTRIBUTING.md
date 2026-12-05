@@ -28,7 +28,7 @@ Your gcloud default project points elsewhere? Copy `.env.example` to `.env` (git
 
 | Task | |
 |---|---|
-| `mise run install` | Guided install or update (`mise run install -- --help` lists the flags, to script it) |
+| `mise run setup` | Guided install or update (`mise run setup -- --help` lists the flags, to script it) |
 | `mise run check` | Format, lint, types, tests, `src/requirements.txt` sync and OpenTofu checks (including the module tests in `tests/tofu`), in parallel. `--fix` formats the code |
 | `mise run login` | Log in to Google Cloud (gcloud and OpenTofu) |
 | `mise run deploy` / `destroy` | Deploy or remove Defuse, using `deploy/terraform.tfvars` |

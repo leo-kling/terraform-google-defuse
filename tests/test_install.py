@@ -711,7 +711,7 @@ def test_without_a_terminal_and_flags_it_stops_before_any_call(
     google, runner = FakeGoogle(), FakeRunner()
     assert install.main([], make_env(tmp_path, google, runner)) == 1
     out = capsys.readouterr().out
-    assert "run mise run install in a terminal" in out
+    assert "run mise run setup in a terminal" in out
     assert "--project, --budget, --yes" in out
     assert google.calls == []
     assert runner.commands == []

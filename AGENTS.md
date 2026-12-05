@@ -13,7 +13,7 @@ Defuse is a kill switch for one Google Cloud project. When spend reaches a budge
 
 These actions cost money, cut billing or delete things. Never run them without the user's explicit approval for this specific run:
 
-- `mise run install`, `mise run deploy`, `mise run update`, `tofu apply`: change real cloud resources.
+- `mise run setup`, `mise run deploy`, `mise run update`, `tofu apply`: change real cloud resources.
 - `mise run destroy`, `tofu destroy`: remove the protection.
 - `mise run stress`: generates real, paid usage (cents, but real).
 - Setting `action = "SHUTDOWN"`: Defuse will delete the project when it fires.
@@ -23,7 +23,7 @@ Never edit, commit or print `deploy/terraform.tfvars` (project id, e-mails) or `
 
 ## Helping a user run Defuse
 
-- **Install or change settings:** `mise run install` (guided, asks before deploying). `mise run install -- --help` lists the flags to script it (without `--`, mise shows its own help).
+- **Install or change settings:** `mise run setup` (guided, asks before deploying). `mise run setup -- --help` lists the flags to script it (without `--`, mise shows its own help).
 - **Is it running?** Look at the logs of the `defuse-anti-burst` service: one run every 5 minutes.
   ```bash
   gcloud logging read 'jsonPayload.app="defuse"' --project PROJECT --freshness 1h --limit 20 \

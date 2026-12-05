@@ -12,7 +12,7 @@ _.file = ".env"
 description = "Log in to Google Cloud (gcloud and the credentials OpenTofu uses)"
 run = "gcloud auth login --update-adc"
 
-[tasks.install]
+[tasks.setup]
 description = "Guided install or update of Defuse: login, APIs, questions, tfvars, deploy"
 run = "uv run python tools/install.py"
 

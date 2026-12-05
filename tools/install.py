@@ -22,7 +22,7 @@ Every question has a flag that skips it (advanced settings included: their flags
 work without the "advanced" question), and --yes skips the confirmations, so the
 installer also runs without a terminal (CI, scripts) when given enough flags.
 
-Usage: mise run install [--project ID] [--budget 50] [--action DISABLE_BILLING|SHUTDOWN|NONE]
+Usage: mise run setup [--project ID] [--budget 50] [--action DISABLE_BILLING|SHUTDOWN|NONE]
          [--emails me@example.com,you@example.com] [--region europe-west1]
          [--rolling-limit 5|off] [--rolling-hours 24]
          [--api-calls-limit 100000|off] [--api-calls-window-hours 1]
@@ -400,7 +400,7 @@ def next_steps(project: str) -> list[str]:
         "Check your inbox: Google may ask you to confirm the alert e-mail address.",
         f"Test it on a sandbox: `mise run stress --project {project}` generates a little"
         " real usage that Defuse should see within ~10 minutes.",
-        "Change a setting: `mise run install` again (or edit deploy/terraform.tfvars, then"
+        "Change a setting: `mise run setup` again (or edit deploy/terraform.tfvars, then"
         " `mise run deploy`).",
         "Remove Defuse: `mise run destroy`.",
         f"If it ever fires: README, 'After the kill switch fired' ({README}).",
@@ -409,7 +409,7 @@ def next_steps(project: str) -> list[str]:
 
 FAILURE_HELP = [
     "Permission or 'API not enabled' errors right after enabling something: Google takes"
-    " a minute to propagate them. Wait a minute and run `mise run install` again.",
+    " a minute to propagate them. Wait a minute and run `mise run setup` again.",
     "You need Owner on the project, and Billing Account Administrator (or Costs Manager)"
     " on its billing account, for the budget.",
     "Credentials expired: `mise run login`, then run the installer again.",
@@ -556,7 +556,7 @@ def no_billing_message(project: str) -> str:
         f"[bold]Billing is not enabled on {project}.[/]\n\n"
         "Defuse runs on billed services (Cloud Run functions, Cloud Scheduler, a budget):"
         " the project needs a billing account linked before it can be deployed.\n\n"
-        "Link one, then run [bold]mise run install[/] again:\n"
+        "Link one, then run [bold]mise run setup[/] again:\n"
         "  gcloud billing accounts list\n"
         f"  gcloud billing projects link {project} --billing-account=ACCOUNT_ID\n"
         f"or in the console: https://console.cloud.google.com/billing/linkedaccount?project={project}"
@@ -682,7 +682,7 @@ class Installer:
         if missing := [tool for tool in ("tofu", "gcloud") if not self.env.which(tool)]:
             raise InstallError(
                 f"Not found on PATH: {', '.join(missing)}.\n"
-                "Run [bold]mise install[/], then [bold]mise run install[/] (mise puts the"
+                "Run [bold]mise install[/], then [bold]mise run setup[/] (mise puts the"
                 " tools on PATH)."
             )
 
@@ -720,7 +720,7 @@ class Installer:
                 break
         raise InstallError(
             "Not logged in to Google Cloud. Run [bold]mise run login[/], then"
-            " [bold]mise run install[/] again."
+            " [bold]mise run setup[/] again."
         )
 
     def choose_project(self, credentials: Any, default: str) -> str:
@@ -889,7 +889,7 @@ class Installer:
         )
         if missing:
             raise InstallError(
-                "No terminal to ask the questions: run [bold]mise run install[/] in a terminal,"
+                "No terminal to ask the questions: run [bold]mise run setup[/] in a terminal,"
                 f" or pass {', '.join(missing)}."
             )
 
@@ -1284,7 +1284,7 @@ def install(args: argparse.Namespace, env: Env) -> int:
             # Going on would write the file back without these settings, then deploy.
             raise InstallError(
                 f"deploy/{env.tfvars.name} has settings the installer cannot use:\n{problems}\n"
-                "Fix them in the file, or run [bold]mise run install[/] in a terminal to be"
+                "Fix them in the file, or run [bold]mise run setup[/] in a terminal to be"
                 " asked again."
             )
         console.print(
@@ -1298,7 +1298,7 @@ def install(args: argparse.Namespace, env: Env) -> int:
         )
     if not env.interactive and (missing := missing_flags(args, prefill)):
         raise InstallError(
-            "No terminal: run [bold]mise run install[/] in a terminal, or pass the answers as"
+            "No terminal: run [bold]mise run setup[/] in a terminal, or pass the answers as"
             f" flags. Missing: {', '.join(missing)} (see --help)."
         )
     installer = Installer(args, env)
@@ -1354,8 +1354,9 @@ def flag(parse: Callable[[str], Any], *, can_be_off: bool = False) -> Callable[[
 
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
+        prog="mise run setup --",
         description="Install or update Defuse on a Google Cloud project. Every flag answers"
-        " one question; without a terminal, pass enough of them plus --yes."
+        " one question; without a terminal, pass enough of them plus --yes.",
     )
     add = parser.add_argument
     add("--project", type=flag(lambda v: v if gcp.valid_project_id(v) else _bad("project id", v)))

@@ -78,11 +78,11 @@ Both trigger the same action:
 You need **Owner** on the project and **Billing Account Administrator** (or Costs Manager) on its billing account, plus [mise](https://mise.jdx.dev) (or `tofu` and `gcloud` installed by hand).
 
 ```bash
-mise install
-mise run install   # login, project, budget, action, e-mails... then deploys
+mise install     # the tools: OpenTofu, gcloud, Python
+mise run setup   # asks five questions, then deploys Defuse
 ```
 
-The installer asks five questions (project, budget, action, e-mails, region), offers the advanced settings, writes `deploy/terraform.tfvars` and deploys. The first deploy takes about 12 minutes, mostly waiting for Google to set up the new APIs. Run it again to change a setting. Prefer doing it by hand? Run `mise run login`, copy `deploy/terraform.tfvars.example` to `deploy/terraform.tfvars`, enable two APIs OpenTofu needs on a new project (`gcloud services enable cloudresourcemanager.googleapis.com cloudbilling.googleapis.com --project PROJECT`), then `mise run deploy`.
+`mise run setup` logs you in, asks five questions (project, budget, action, e-mails, region), offers the advanced settings, writes `deploy/terraform.tfvars` and deploys. The first deploy takes about 12 minutes, mostly waiting for Google to set up the new APIs. Run it again to change a setting. Prefer doing it by hand? Run `mise run login`, copy `deploy/terraform.tfvars.example` to `deploy/terraform.tfvars`, enable two APIs OpenTofu needs on a new project (`gcloud services enable cloudresourcemanager.googleapis.com cloudbilling.googleapis.com --project PROJECT`), then `mise run deploy`.
 
 **Recommended:** give Defuse a channel of its own, such as a dedicated Slack channel. E-mails get filtered or lost, and some alerts must not be missed (the kill switch acted, Defuse went blind). The installer lists the project's channels; see [Slack and other channels](#slack-and-other-channels) to create one.
 
@@ -200,7 +200,7 @@ Defuse will create them once the `google` provider supports them ([in progress](
 
 ## Updating
 
-Once a day, Defuse reads the latest release number on GitHub and e-mails you when a newer one is out (then about every 30 days until you update). It sends nothing and installs nothing: you choose when to update. Installed with `mise run install`? Run `mise run update`: it checks out the latest release, links to what changed, and deploys after you confirm. Using the module in your own code? Merge the Renovate or Dependabot pull request, or raise its `version` by hand. Turn the e-mail off with `update_check_enabled = false`.
+Once a day, Defuse reads the latest release number on GitHub and e-mails you when a newer one is out (then about every 30 days until you update). It sends nothing and installs nothing: you choose when to update. Installed with `mise run setup`? Run `mise run update`: it checks out the latest release, links to what changed, and deploys after you confirm. Using the module in your own code? Merge the Renovate or Dependabot pull request, or raise its `version` by hand. Turn the e-mail off with `update_check_enabled = false`.
 
 ## Cost
 

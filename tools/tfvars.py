@@ -53,7 +53,7 @@ DEFAULTS: dict[str, Any] = {
     "update_check_enabled": True,
 }
 HEADER = """\
-# Defuse settings, written by `mise run install`. Re-run it to change them, or edit
+# Defuse settings, written by `mise run setup`. Re-run it to change them, or edit
 # this file and run `mise run deploy`. Variables left out keep their default
 # (deploy/variables.tf)."""
 

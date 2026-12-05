@@ -54,7 +54,8 @@ class Health:
             s = self.settings
             log.alert(
                 f"Defuse could not {s.action} {s.project_id} right now: its service account lacks"
-                f" {', '.join(missing)}. Run `mise run deploy` to restore its roles.",
+                f" {', '.join(missing)}. Deploy Defuse again (`mise run deploy` or"
+                " `tofu apply`) to restore its roles.",
                 missing=missing,
             )
 

@@ -520,7 +520,14 @@ def test_bad_api_calls_window_fails_the_run(store: MemoryStore) -> None:
 
 @pytest.mark.parametrize(
     ("amount", "text"),
-    [(0, "0.00"), (12.345, "12.35"), (0.01, "0.01"), (0.001, "0.001"), (0.00234, "0.0023")],
+    [
+        (0, "0.00"),
+        (12.345, "12.35"),
+        (0.01, "0.01"),
+        (0.001, "0.001"),
+        (0.00234, "0.0023"),
+        (8.7e-06, "0.0000087"),
+    ],
 )
 def test_money_keeps_small_amounts_readable(amount: float, text: str) -> None:
     assert money(amount) == text

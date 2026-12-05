@@ -22,6 +22,7 @@ Each run also runs the self-checks (health.py): permissions, and blind metrics.
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
 from defuse import log
@@ -40,8 +41,13 @@ TREND_AFTER = timedelta(days=3)
 
 
 def money(amount: float) -> str:
-    """2 decimals, or 2 significant digits below a cent (a 0.001 limit is not 0.00)."""
-    return f"{amount:.2f}" if amount == 0 or abs(amount) >= 0.01 else f"{amount:.2g}"
+    """2 decimals, or 2 significant digits below a cent (a 0.001 limit is not 0.00).
+
+    Never in scientific notation: 0.0000087, not 8.7e-06.
+    """
+    if amount == 0 or abs(amount) >= 0.01:
+        return f"{amount:.2f}"
+    return format(Decimal(f"{amount:.2g}"), "f")
 
 
 def _labels_key(labels: dict[str, str]) -> str:

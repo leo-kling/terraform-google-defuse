@@ -206,7 +206,7 @@ Once a day, Defuse reads the latest release number on GitHub and e-mails you whe
 
 Usually nothing, or a few cents a month: two small functions, one scheduler job, about a thousand Firestore reads a day and the function images in Artifact Registry. Google plans to charge for alerting from September 2027 at the earliest; Defuse's two "stopped running" alerts would then cost about $0.80 a month.
 
-One side effect: Google gives a project's free Firestore quota to the **first database created** in it. On a project with no Firestore database, that is Defuse's, and a database you create later is billed from its first read (at most $1 to $2 a month for usage within the free quota). Planning to use Firestore there? Create your `(default)` database before installing Defuse; the installer reminds you. To fix it afterwards, going by [Google's rule](https://cloud.google.com/firestore/quotas) (not tested here): `mise run destroy`, create your database, wait five minutes, install again.
+One side effect: Google gives a project's free Firestore quota to the **first database created** in it. On a project with no Firestore database, that is Defuse's, and a database you create later is billed from its first read (at most $1 to $2 a month for usage within the free quota). Planning to use Firestore there? Create your `(default)` database before installing Defuse; the installer reminds you. To fix it afterwards ([Google's rule](https://cloud.google.com/firestore/quotas), tested): `mise run destroy`, wait five minutes, create your database, install again.
 
 ## Limits
 

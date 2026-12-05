@@ -6,36 +6,47 @@ project_id = "my-project-id"
 # Monthly budget in the billing account currency (required).
 monthly_budget = 50
 
-# DISABLE_BILLING unlinks the billing account (resources stop, data is kept),
-# SHUTDOWN deletes the project (recoverable for 30 days), NONE only alerts.
+# DISABLE_BILLING unlinks the billing account (resources stop, data is usually
+# kept), SHUTDOWN unlinks billing then deletes the project (recoverable for
+# 30 days), NONE only alerts.
 action = "DISABLE_BILLING"
 
-# Who gets Defuse alerts (1 to 5, required). Billing admins also get budget e-mails.
+# Who gets Defuse alerts and budget e-mails (1 to 5, required). Billing admins
+# also get the budget e-mails.
 alert_emails = ["me@example.com"]
 
+# Where the functions and the Firestore database run.
 # region = "us-central1"
 
-# Only needed if the project has no billing account linked yet.
+# Only needed while the project has no billing account linked, e.g. to destroy
+# Defuse after the kill switch fired.
 # billing_account = "012345-6789AB-CDEF01"
 
 # Besides the monthly budget, also cap the estimate over a rolling window,
-# e.g. no more than 5 (in your currency) over any 24 hours.
+# e.g. no more than 5 (in your currency) in any 24 hours.
 # anti_burst_rolling_limit = 5
 # anti_burst_rolling_hours = 24
 # Turn the month-to-date estimate off (e.g. rolling window only).
 # anti_burst_monthly_percent = null
 
 # API call guard: count every Google API request of the project, even on APIs
-# Defuse cannot price (Gemini API keys from AI Studio, Maps...). ALERT e-mails,
-# KILL runs the action above. Look at your usual traffic first (APIs & Services
-# dashboard), Defuse itself makes about 150 calls an hour.
+# Defuse cannot price (Gemini API keys from AI Studio, Maps...). ALERT e-mails
+# (once a day), KILL runs the action above. Look at your usual traffic first
+# (APIs & Services dashboard); Defuse itself makes about 150 calls an hour.
 # api_calls_limit        = 100000
 # api_calls_window_hours = 1
 # api_calls_action       = "ALERT"
 
+# Usage of a watched service that Defuse cannot price (e.g. a brand-new model):
+# ALERT e-mails once a month, KILL runs the action above (even for legitimate
+# usage that is simply not priced yet).
+# unpriced_action = "ALERT"
+
 # Daily review by Gemini (Vertex AI, in this project): e-mails a warning when
-# the last 8 days look wrong. Advice only, it never cuts billing. ~1 cent a day.
+# the last 8 days look wrong. Advice only: it never triggers the kill switch.
+# About a cent a day.
 # ai_review_enabled = true
 
-# Disable the 5-minute usage-based estimate (budget notifications only).
+# Turn off the anti-burst function, and with it the API call guard and the
+# Gemini review (budget notifications only).
 # anti_burst_enabled = false

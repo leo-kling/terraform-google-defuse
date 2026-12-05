@@ -4,7 +4,7 @@ Instructions for AI coding agents working in this repository. Humans: [README.md
 
 ## What this project is
 
-Defuse is a kill switch for one Google Cloud project. When spend reaches a budget, it unlinks the billing account (`DISABLE_BILLING`), deletes the project (`SHUTDOWN`) or only alerts (`NONE`). Two Cloud Run functions, deployed by an OpenTofu module:
+Defuse is a kill switch for one Google Cloud project. When spend reaches a budget, it unlinks the billing account (`DISABLE_BILLING`), unlinks billing and deletes the project (`SHUTDOWN`), or only alerts (`NONE`). Two Cloud Run functions, deployed by an OpenTofu module:
 
 - `kill_switch` reacts to budget notifications (Pub/Sub). Exact, but hours late.
 - `anti_burst` runs every 5 minutes: it estimates spend from Cloud Monitoring usage times Cloud Billing Catalog prices, and counts Google API calls (the API call guard). Fast, but an upper bound on a few services only.
@@ -23,7 +23,7 @@ Never edit, commit or print `deploy/terraform.tfvars` (project id, e-mails) or `
 
 ## Helping a user run Defuse
 
-- **Install or change settings:** `mise run install` (guided, asks before deploying). `mise run install --help` lists flags to script it.
+- **Install or change settings:** `mise run install` (guided, asks before deploying). `mise run install -- --help` lists the flags to script it (without `--`, mise shows its own help).
 - **Is it running?** Look at the logs of the `defuse-anti-burst` service: one run every 5 minutes.
   ```bash
   gcloud logging read 'jsonPayload.app="defuse"' --project PROJECT --freshness 1h --limit 20 \
@@ -37,7 +37,7 @@ Never edit, commit or print `deploy/terraform.tfvars` (project id, e-mails) or `
 
 ## Changing the code
 
-- `mise run check` must pass: format, lint, mypy strict, tests and `tofu validate`, in parallel. `mise run check --fix` formats.
+- `mise run check` must pass: format, lint, mypy strict, tests, `src/requirements.txt` sync, `tofu fmt` and `tofu validate`, in parallel. After changing runtime dependencies, run `mise run lock`. `mise run check --fix` formats.
 - Tests never call Google Cloud: clients are faked. Pricing rules run on a real catalog extract (`tests/fixtures/catalog_sample.json`).
 - Layout: `src/main.py` (entry points), `src/defuse/` (logic), `tofu/` (the module), `deploy/` (calls the module), `tools/` (install, check, stress; not deployed).
 - Design rules:
@@ -47,5 +47,5 @@ Never edit, commit or print `deploy/terraform.tfvars` (project id, e-mails) or `
   - Least privilege: the runtime service account gets only the roles the code needs.
   - AI (the Gemini review) may advise, never decide: no kill, and no limit, may depend on a model's answer.
 - To watch a new service, add a `Family` (see [CONTRIBUTING.md](CONTRIBUTING.md#watching-a-new-service)).
-- Every user-facing change updates [CHANGELOG.md](CHANGELOG.md) (section `Unreleased`) and the README if it changes how Defuse is used.
+- Every user-facing change updates [CHANGELOG.md](CHANGELOG.md) (the unreleased section at the top) and the README if it changes how Defuse is used.
 - Google trademark rules: the product name is "Defuse". Never put "Google" or "GCP" in a name. "Google Cloud" only in descriptive text.

@@ -5,8 +5,8 @@ Thanks for helping! Come and discuss your idea on [Discord](https://discord.gg/S
 ## Setup
 
 ```bash
-mise install      # installs every tool below, at the versions the project uses
-uv sync           # Python dependencies
+mise install      # Python, uv, OpenTofu and gcloud, at the versions the project uses
+uv sync           # Python dependencies, including ruff, mypy and pytest
 mise run check    # everything CI checks, in parallel
 ```
 
@@ -26,8 +26,8 @@ mise run check    # everything CI checks, in parallel
 
 | Task | |
 |---|---|
-| `mise run install` | Guided install or update (`--help` for flags, to script it) |
-| `mise run check` | Format, lint, types, tests and OpenTofu validation, in parallel. `--fix` formats the code |
+| `mise run install` | Guided install or update (`mise run install -- --help` lists the flags, to script it) |
+| `mise run check` | Format, lint, types, tests, `src/requirements.txt` sync and OpenTofu checks, in parallel. `--fix` formats the code |
 | `mise run login` | Log in to Google Cloud (gcloud and OpenTofu) |
 | `mise run deploy` / `destroy` | Deploy or remove Defuse, using `deploy/terraform.tfvars` |
 | `mise run stress` | Generate real, small, paid usage on a test project (see below) |
@@ -46,7 +46,7 @@ tests/
 
 ## Watching a new service
 
-Add a `Family` to [`src/defuse/families.py`](src/defuse/families.py):
+Add a `Family`, with a unique `name`, to [`src/defuse/families.py`](src/defuse/families.py):
 
 1. **`service_id`**: the service in the [SKU catalog](https://cloud.google.com/skus).
 2. **`matches`**: which SKU descriptions belong to it. Keep it strict: discounted modes (batch, committed use...) must not match.

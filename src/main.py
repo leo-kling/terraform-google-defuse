@@ -25,7 +25,8 @@ def kill_switch(cloud_event: Any) -> None:
         notification = budget.parse(message["data"])
         sender = (message.get("attributes") or {}).get("budgetId", "")
         if settings.budget_id and sender != settings.budget_id:
-            # Anyone allowed to publish on the topic could otherwise forge an overrun.
+            # Only our budget counts. A guard against mistakes, not forgery: whoever
+            # can publish on the topic can also set this attribute.
             raise budget.InvalidNotificationError(
                 f"message from budget {sender!r}, expected {settings.budget_id!r}"
             )

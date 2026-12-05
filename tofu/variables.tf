@@ -166,6 +166,12 @@ variable "ai_review_enabled" {
   description = "Once a day, ask Gemini (Vertex AI, in the protected project) to review the last 8 days of usage and e-mail a warning if something looks wrong. Advice only: it never triggers the kill switch. About a cent per review. Needs anti_burst_enabled."
   type        = bool
   default     = false
+
+  validation {
+    # The review runs in the anti-burst function: without it, it would silently never run.
+    condition     = !var.ai_review_enabled || var.anti_burst_enabled
+    error_message = "ai_review_enabled needs anti_burst_enabled = true (the review runs in the anti-burst function)."
+  }
 }
 
 variable "ai_review_model" {

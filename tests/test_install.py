@@ -831,13 +831,19 @@ def test_other_apply_errors_and_endless_refusals_are_not_retried_forever(
     runner = FakeRunner()
     runner.failures["tofu -chdir=deploy apply"] = [(1, EVENTARC_403)] * 20
     assert install.main(all_flags(), make_env(tmp_path, runner=runner)) == 1
-    assert len(runner.ran("tofu -chdir=deploy apply")) == 1 + install.EVENTARC_RETRIES
+    assert len(runner.ran("tofu -chdir=deploy apply")) == 1 + install.APPLY_RETRIES
     assert "OpenTofu stopped (exit 1)" in capsys.readouterr().out
 
 
-def test_retries_approve_the_plan_already_approved() -> None:
-    assert install.eventarc_not_ready(EVENTARC_403)
-    assert not install.eventarc_not_ready("Error 403: Permission denied on budget")
+def test_only_errors_that_mean_not_yet_are_retried() -> None:
+    assert "Eventarc" in (install.not_ready(EVENTARC_403) or "")
+    # As seen when installing again a minute after `mise run destroy`.
+    held = (
+        "Error: Error creating Database: googleapi: Error 400: Database ID 'defuse' is not"
+        " available in project 'p'. Please retry in 17 seconds."
+    )
+    assert "Firestore" in (install.not_ready(held) or "")
+    assert install.not_ready("Error 403: Permission denied on budget") is None
 
 
 def test_interactive_run(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

@@ -407,12 +407,28 @@ def next_steps(project: str) -> list[str]:
     ]
 
 
-# A new project's budget trigger, refused while Eventarc is not ready for the project.
-EVENTARC_RETRIES = 10
+# Errors that only mean "not yet": the apply is run again, a minute later, while they last.
+APPLY_RETRIES = 10
+NOT_READY = [
+    # A new project's budget trigger: measured up to 15 minutes after the APIs.
+    (
+        ("Validation failed for trigger", "permission to use project"),
+        "Google is still setting up Eventarc on this new project.",
+    ),
+    # Installing again right after `mise run destroy`: the name is held a few minutes.
+    (
+        ("Database ID", "is not available in project"),
+        "Google still holds the name of the Firestore database deleted a few minutes ago.",
+    ),
+]
 
 
-def eventarc_not_ready(errors: str) -> bool:
-    return "Validation failed for trigger" in errors and "permission to use project" in errors
+def not_ready(errors: str) -> str | None:
+    """What Google is still doing, when the apply failed only because it is not done."""
+    for needles, what in NOT_READY:
+        if all(needle in errors for needle in needles):
+            return what
+    return None
 
 
 FAILURE_HELP = [
@@ -1154,21 +1170,21 @@ class Installer:
         path.write_text(text)
         console.print(f"✔ Wrote deploy/{path.name}")
 
-    def wait_for_eventarc(self, command: list[str], code: int, errors: str) -> int:
-        """Apply again while Eventarc refuses the budget trigger of a new project.
+    def apply_again_while_not_ready(self, command: list[str], code: int, errors: str) -> int:
+        """Apply again while Google is not done with something (see NOT_READY).
 
-        The module waits 10 minutes for it on the first deploy, but Google sometimes
-        takes longer (measured: more than 12 minutes on 2026-12-05). The plan was
+        For example the module waits 10 minutes for Eventarc on the first deploy, but
+        Google sometimes takes longer (13 to 15 minutes on 2026-12-05). The plan was
         already approved: the retries only create what is left of it.
         """
         approved = ["-auto-approve", "-input=false"]
         retry = command if "-auto-approve" in command else [*command, *approved]
-        for attempt in range(1, EVENTARC_RETRIES + 1):
-            if code == 0 or not eventarc_not_ready(errors):
+        for attempt in range(1, APPLY_RETRIES + 1):
+            what = not_ready(errors) if code != 0 else None
+            if what is None:
                 return code
             console.print(
-                "[yellow]Google is still setting up Eventarc on this new project.[/] Applying"
-                f" again in a minute ({attempt}/{EVENTARC_RETRIES})..."
+                f"[yellow]{what}[/] Applying again in a minute ({attempt}/{APPLY_RETRIES})..."
             )
             self.env.sleep(60)
             code, errors = self.env.runner(retry)
@@ -1179,7 +1195,7 @@ class Installer:
             console.rule(f"[dim]$ {' '.join(command)}[/]", align="left")
             code, errors = self.env.runner(command)
             if "apply" in command:
-                code = self.wait_for_eventarc(command, code, errors)
+                code = self.apply_again_while_not_ready(command, code, errors)
             if code != 0:
                 console.print(
                     Panel(

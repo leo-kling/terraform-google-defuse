@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2 # no moving major tag since v8
       - run: uv sync --frozen
       - run: uv run ruff format --check src tests tools
       - run: uv run ruff check src tests tools

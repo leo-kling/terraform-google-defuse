@@ -27,6 +27,8 @@ Usage: uv run python tools/stress.py [--project ID] [--only firestore,gemini] [-
 import argparse
 import math
 import os
+import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -51,13 +53,12 @@ from gcp import (
     TFVARS,
     ApiError,
     Session,
-    account_of,
-    authenticate,
     call,
-    choose_project,
     console,
+    load_credentials,
     make_session,
     valid_project_id,
+    visible_projects,
 )
 from tfvars import TfvarsError, parse_tfvars
 
@@ -589,6 +590,56 @@ def parse_args(argv: list[str] | None, tfvars: dict[str, str]) -> argparse.Names
     if args.project and not valid_project_id(args.project):
         parser.error(f"--project: {args.project!r} is not a valid project id")
     return args
+
+
+def authenticate() -> Any:
+    """Refreshed Application Default Credentials, or None (the reason is printed)."""
+    credentials, error = load_credentials()
+    if credentials is None:
+        console.print(f"[red]No valid Application Default Credentials:[/] {error}")
+    return credentials
+
+
+def account_of(credentials: Any) -> str:
+    """The authenticated account, best effort ('' if unknown)."""
+    found = getattr(credentials, "account", "") or getattr(credentials, "service_account_email", "")
+    if found or not (gcloud := shutil.which("gcloud")):
+        return str(found)
+    try:
+        result = subprocess.run(
+            [gcloud, "config", "get-value", "account"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+    except OSError, subprocess.SubprocessError:
+        return ""
+    return result.stdout.strip()
+
+
+def ask_project(message: str, projects: dict[str, str], default: str) -> str | None:
+    """Autocomplete on the listed ids (display name as meta); any valid id is accepted."""
+    import questionary  # noqa: PLC0415
+
+    answer = questionary.autocomplete(
+        message,
+        choices=sorted(projects),
+        default=default,
+        meta_information=projects,
+        validate=lambda v: valid_project_id(v.strip()) or "Not a valid project id.",
+    ).ask()
+    return str(answer).strip() if answer else None
+
+
+def choose_project(given: str | None, credentials: Any, default: str, message: str) -> str | None:
+    """--project, or an autocomplete prompt that also accepts any typed id."""
+    if given:
+        return given
+    if not sys.stdin.isatty():
+        console.print("[red]No terminal to prompt: pass --project.[/]")
+        return None
+    return ask_project(message, visible_projects(credentials), default)
 
 
 def main(argv: list[str] | None = None) -> int:

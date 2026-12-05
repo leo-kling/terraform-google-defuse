@@ -3,14 +3,13 @@
 `alert()` marks a log line with `defuse_alert=true`: the OpenTofu module turns
 those lines (and anything at ERROR or above) into e-mail notifications.
 
-Alert policies send at most one notification per period: two alerts of the
-same run would show as one, and the other would be lost. Inside
-`batched_alerts()`, a run's alerts are held and sent as a single line.
+Cloud Monitoring opens at most 2 new alerts a minute per policy, and sends at
+most 20 notifications a day per policy: inside `batched_alerts()`, a run's
+alerts are held and sent as a single line, so that none is dropped.
 """
 
 import json
 import logging
-import os
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -43,16 +42,12 @@ def setup() -> None:
     handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(_JsonFormatter())
     _logger.addHandler(handler)
-    _logger.setLevel(os.environ.get("LOG_LEVEL", "INFO").upper())
+    _logger.setLevel(logging.INFO)
     _logger.propagate = False
 
 
 def _log(level: int, message: str, exc_info: bool = False, **fields: Any) -> None:
     _logger.log(level, message, exc_info=exc_info, extra={"fields": fields})
-
-
-def debug(message: str, **fields: Any) -> None:
-    _log(logging.DEBUG, message, **fields)
 
 
 def info(message: str, **fields: Any) -> None:
@@ -88,6 +83,7 @@ def batched_alerts() -> Iterator[None]:
         if len(pending) == 1:
             alert(pending[0][0], **pending[0][1])
         elif pending:
+            # The e-mail subject is cut at 255 bytes: the count comes first.
             alert(
                 f"{len(pending)} alerts: " + " | ".join(message for message, _ in pending),
                 alerts=[{"message": message, **fields} for message, fields in pending],

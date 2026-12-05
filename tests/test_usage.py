@@ -78,38 +78,11 @@ def test_api_calls_per_api() -> None:
     assert request["aggregation"]["alignment_period"] == timedelta(hours=1)
 
 
-def test_daily_buckets_by_age() -> None:
-    now = datetime(2026, 12, 15, 12, tzinfo=UTC)
-
-    def at(days_ago: int, value: int) -> Any:
-        p = point(int64=value)
-        p.interval = SimpleNamespace(end_time=now - timedelta(days=days_ago))
-        return p
-
-    client = FakeMetrics(
-        [
-            SimpleNamespace(
-                resource=SimpleNamespace(labels={"service": "bigquery.googleapis.com"}),
-                metric=SimpleNamespace(labels={}),
-                points=[at(0, 10), at(1, 20), at(3, 40), at(9, 99)],  # 9 days: out of range
-            )
-        ]
-    )
-    [series] = UsageReader("p", client).daily_api_calls(4, now)
-    assert series.days == [10, 20, 0, 40]
-    assert series.labels == {"service": "bigquery.googleapis.com"}
-    assert client.requests[0]["aggregation"]["alignment_period"] == timedelta(days=1)
-    assert client.requests[0]["interval"]["start_time"] == now - timedelta(days=4)
-
-
 def test_api_calls_count_only_successful_requests() -> None:
     """Rejected requests (403, 429...) are free and anyone with a public key can send
-    them: they must never count towards the API call guard, nor the review's history."""
+    them: they must never count towards the API call guard."""
     client = FakeMetrics([])
     now = datetime(2026, 12, 15, 12, tzinfo=UTC)
-    reader = UsageReader("p", client)
-    reader.api_calls(now - timedelta(hours=1), now)
-    reader.daily_api_calls(7, now)
-    for request in client.requests:
-        assert request["filter"].endswith(' AND metric.label.response_code_class = "2xx"')
-    assert client.requests[0]["filter"] == client.requests[1]["filter"]
+    UsageReader("p", client).api_calls(now - timedelta(hours=1), now)
+    [request] = client.requests
+    assert request["filter"].endswith(' AND metric.label.response_code_class = "2xx"')

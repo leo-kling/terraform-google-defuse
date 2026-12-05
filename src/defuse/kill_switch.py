@@ -5,12 +5,14 @@ the budget is exceeded and Pub/Sub redelivers failed messages. Errors are
 raised, not swallowed, so the caller fails and Pub/Sub retries.
 """
 
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from google.api_core import exceptions
 
 from defuse import log
 from defuse.config import Action
+from defuse.state import State
 
 if TYPE_CHECKING:
     from google.cloud.billing_v1 import CloudBillingClient
@@ -33,16 +35,20 @@ class KillSwitch:
         action: Action,
         billing: CloudBillingClient | None = None,
         projects: ProjectsClient | None = None,
+        state: State | None = None,
     ) -> None:
         self.project_id = project_id
         self.action = action
         self._name = f"projects/{project_id}"
         self._billing = billing
         self._projects = projects
+        self._state = state
+        self._unlinked = False  # this run cut billing (or found it already cut)
 
     def trigger(self, reason: str) -> str:
         """Run the configured action. Returns what was done, for logs and tests."""
         log.warning(f"Kill switch triggered ({self.action}): {reason}", reason=reason)
+        self._unlinked = False
         try:
             match self.action:
                 case Action.DISABLE_BILLING:
@@ -55,15 +61,29 @@ class KillSwitch:
                     )
                     return "none"
         except Exception as err:
-            # Through the CRITICAL policy (one e-mail per 5 minutes at most), not the
-            # hourly one, where a routine alert sent just before could hide it.
-            log.alert(
-                f"Kill switch FAILED on {self.project_id} ({self.action}): {err}. Spend may"
-                " continue: cut billing by hand.",
-                critical=True,
-                reason=reason,
+            consequence = (
+                "Billing is unlinked, but the project is NOT deleted: delete it by hand."
+                if self._unlinked
+                else "Spend may continue: cut billing by hand."
             )
+            message = f"Kill switch FAILED on {self.project_id} ({self.action}): {err}. "
+            if self._first_failure_alert():
+                log.alert(message + consequence, critical=True, reason=reason)
+            else:
+                log.warning(message + "Already e-mailed, still failing.", reason=reason)
             raise
+
+    def _first_failure_alert(self) -> bool:
+        """A failing kill is retried every few minutes: e-mail it once every 2 hours.
+
+        Cloud Monitoring stops notifying after 20 notifications a day per policy:
+        an e-mail per retry would use them in under 2 hours, and the e-mail saying
+        the kill finally worked would then be lost.
+        """
+        if self._state is None:
+            return True
+        now = datetime.now(UTC)
+        return self._state.alert_once("kill_failed", now, f"{now:%Y-%m-%d}T{now.hour // 2 * 2:02d}")
 
     def missing_permissions(self) -> list[str]:
         """Permissions the action needs but no longer has: found now, not when it fires."""
@@ -88,19 +108,22 @@ class KillSwitch:
         """Unlink the billing account. False if it was already unlinked."""
         billing = self._billing or _billing_client()
         try:
-            info = billing.get_project_billing_info(name=self._name)
-            if not info.billing_enabled:
-                log.info("Billing already disabled, nothing to do.")
-                return False
-        except exceptions.PermissionDenied:
-            # Reading is only an optimisation: go on and try to unlink anyway.
-            log.warning("Cannot read billing info, unlinking anyway.")
+            enabled = billing.get_project_billing_info(name=self._name).billing_enabled
+        except Exception as err:
+            # Reading is only an optimisation: whatever fails, try to unlink anyway.
+            log.warning(f"Cannot read billing info ({err}), unlinking anyway.")
+            enabled = True
+        if not enabled:
+            log.info("Billing already disabled, nothing to do.")
+            self._unlinked = True
+            return False
         from google.cloud.billing_v1 import ProjectBillingInfo  # noqa: PLC0415
 
         # An empty billing account name unlinks the project from its billing account.
         billing.update_project_billing_info(
             name=self._name, project_billing_info=ProjectBillingInfo(billing_account_name="")
         )
+        self._unlinked = True
         return True
 
     def _shutdown(self, reason: str) -> str:
@@ -125,9 +148,13 @@ class KillSwitch:
                 raise
             log.info("Project already pending deletion, nothing to do.")
             return "already_shut_down"
+        billing = (
+            "Billing unlinked and project"
+            if self._unlinked
+            else "Billing could NOT be unlinked (charges may continue until deletion); project"
+        )
         log.alert(
-            f"Billing unlinked and project {self.project_id} shut down "
-            f"(recoverable for 30 days): {reason}",
+            f"{billing} {self.project_id} shut down (recoverable for 30 days): {reason}",
             critical=True,
         )
         return "shut_down"

@@ -11,7 +11,7 @@ A rewrite from scratch, and a new name. Tested end to end on five new projects: 
 - **Rewritten with an AI coding assistant** (Claude Code), with every change steered and reviewed. The billing reverse-engineering behind it (delays, SKUs, metrics) is the work of NoBBomb.
 - **Deployed with OpenTofu** (or Terraform), as a reusable module, published on the OpenTofu and Terraform registries (`leo-kling/defuse/google`). `mise run deploy` replaces the bash scripts. The first deploy on a new project takes about 10 minutes, mostly waiting for Google to set up the new APIs.
 - **Two Cloud Run functions** (Python 3.14) replace the FastAPI service: `kill_switch` for budget notifications, `anti_burst` every 5 minutes.
-- **Prices are fully automatic.** Each watched service is one rule (catalog service + metric). SKUs, regions and new Gemini models are resolved from the Cloud Billing Catalog every 6 hours, in the billing account currency. A Gemini model with no SKU of its own is priced as the most expensive Gemini. Estimates are an upper bound: most expensive matching SKU, highest price tier, no free tier.
+- **Prices are fully automatic.** Each watched service is one rule (catalog service + metric). SKUs, regions and new Gemini models are resolved from the Cloud Billing Catalog every 6 hours, in the billing account currency. A Gemini model with no SKU of its own is counted as the most expensive Gemini, and e-mailed once a month. Estimates are an upper bound: most expensive matching SKU, highest price tier, no free tier.
 - **State in Firestore** (a dedicated `defuse` database): price snapshot, SKU change history, alert deduplication.
 - **`SHUTDOWN` unlinks billing first**, as Google advises, then deletes the project.
 - Least-privilege service accounts and internal-only ingress.
@@ -19,15 +19,15 @@ A rewrite from scratch, and a new name. Tested end to end on five new projects: 
 ### Added
 - **Anti-burst windows:** the calendar month, a rolling window (for example "no more than $5 in any 24 hours"), or both.
 - **API call guard** (`api_calls_limit`): counts every successful Google API request of the project over a window, priced or not, and alerts (once a day) or triggers the kill switch above a limit, naming the busiest APIs. It covers what the cost estimate cannot see, such as the Gemini API with an AI Studio key. From the [metrics-based kill switch](https://github.com/leo-kling/gcp-metrics-based-kill-switch) proof of concept.
-- **`unpriced_action`:** usage of a watched service that Defuse cannot price is e-mailed once a month (`ALERT`, the default), or triggers the kill switch (`KILL`).
+- **`unpriced_action`:** usage of a watched service that Defuse cannot price (Claude or Llama on Vertex AI, for example) is e-mailed once a month (`ALERT`, the default), or triggers the kill switch (`KILL`). `KILL` never fires for a service whose prices Defuse failed to find at all: that is a Defuse fault, e-mailed as an error.
 - **`notification_channels`:** send Defuse alerts to Slack, Google Chat, PagerDuty or any Cloud Monitoring channel too, by kind of alert (`all`, `kill_switch`, `alerts`, `silence`). `mise run install` lists the project's channels and recommends one dedicated to Defuse (`--notification-channel`).
-- **Gemini review** (`ai_review_enabled`, off by default): once a day, Gemini on Vertex AI reviews the last 8 days of cost estimates and API calls and e-mails a warning when something looks wrong, even below the limits. Advice only: it never triggers the kill switch.
-- **E-mail alerts** when the kill switch acts, some usage cannot be priced, Defuse fails, or Defuse stops running (no budget notification for a day, no anti-burst run for an hour). The subject says what happened, one run's alerts arrive as one e-mail, and a repeating failure is e-mailed at most once an hour without delaying alerts. Price changes are logged and kept in Firestore, not e-mailed.
-- **Self-checks:** every 5 minutes, the anti-burst run checks that Defuse can still unlink billing (or delete the project), and e-mails once a day if a role was removed. It also checks that it is not blind: Cloud Monitoring must show at least its own Firestore reads and API calls, or Defuse says so after an hour instead of estimating 0. A failed kill is e-mailed right away as critical.
+- **Trend:** once a month, from the 4th day, an e-mail when the month's pace would reach the anti-burst limit before the month ends, with the expected day. Advice only: nothing is cut.
+- **E-mail alerts** when the kill switch acts, some usage cannot be priced, Defuse fails, or Defuse stops running (no budget notification for a day, no anti-burst run for an hour). The subject says what happened, one run's alerts arrive as one e-mail, and a repeating failure is e-mailed at most once an hour (a failing kill: once every two hours), so that Cloud Monitoring's limit of 20 notifications a day per kind of alert is never reached. Price changes are logged and kept in Firestore, not e-mailed.
+- **Self-checks:** every 5 minutes, the anti-burst run checks that Defuse can still unlink billing (or delete the project), and e-mails once a day if a role was removed. It also checks that it is not blind: Cloud Monitoring must show at least its own Firestore reads and API calls, or Defuse says so after one to two hours instead of estimating 0. A failed kill is e-mailed right away as critical, and says whether billing is already cut.
 - **Fewer repeated e-mails:** with `NONE`, an overrun is e-mailed once per period (a month for the budget and the monthly window, a day for the rolling window) instead of every time. An exceeded month that just closed gets one e-mail.
 - Watched services: Firestore (reads, writes, deletes, TTL deletes), BigQuery on-demand queries per location, Gemini on Vertex AI (input and output tokens, thinking tokens included, every Gemini model).
 - Protect several projects with one module instance each (`for_each`).
-- `mise run install`: a guided install. It logs you in, picks the project, enables the APIs OpenTofu needs, asks for the budget, action, e-mails, region and optional features, writes `terraform.tfvars` and deploys. Run it again to change settings. Every question also has a flag (`mise run install -- --help`).
+- `mise run install`: a guided install. It logs you in, enables the APIs OpenTofu needs, asks five questions (project, budget, action, e-mails, region), offers the advanced settings, writes `terraform.tfvars` and deploys. Run it again to change settings: what you skip keeps its value. Every question also has a flag (`mise run install -- --help`).
 - **Update notice and `mise run update`:** once a day, Defuse reads the latest release number on GitHub and e-mails when a newer one is out (then every 30 days), sending nothing (`update_check_enabled`). `mise run update` checks out the latest release and deploys it after confirmation; a new major version is never installed with `--yes`.
 - `mise run login`: one browser login for gcloud and OpenTofu.
 - `mise run check`: every check in parallel on a live board, in a few seconds (`--fix` formats).
@@ -36,7 +36,9 @@ A rewrite from scratch, and a new name. Tested end to end on five new projects: 
 - `AGENTS.md`: instructions for AI coding agents, to help a user run Defuse safely or to change the code.
 
 ### Fixed
-- `mise run install` refuses an ambiguous amount such as `1,000` instead of reading it as 1 (a kill switch at 1 instead of 1000). `12,5` still means 12.5.
+- `mise run install` refuses an ambiguous amount such as `1,000` or `1.000` instead of reading it as 1 (a kill switch at 1 instead of 1000). `12,5` still means 12.5.
+- `mise run install` stops when `deploy/terraform.tfvars` holds a value it cannot use, naming it, instead of writing the file back without it (in a terminal, it warns and asks again).
+- `monthly_budget` must be at least 0.01: below, the budget rounded to zero and never fired.
 - A deploy now resumes the anti-burst check paused during the recovery steps, as the README says; it used to stay paused.
 
 Bugs from NoBBomb 0.1 that the rewrite removes:
@@ -85,5 +87,5 @@ NoBBomb 0.1 "stable": the proof of concept reworked into a stable application.
 
 A Cloud Run job started every 30 minutes, estimating the cost of a few APIs from Cloud Monitoring with hard-coded prices.
 
-[1.0.0]: https://github.com/leo-kling/terraform-google-defuse/compare/v0.1...v2-rewrite
+[1.0.0]: https://github.com/leo-kling/terraform-google-defuse/compare/v0.1...v1.0.0
 [0.1]: https://github.com/leo-kling/terraform-google-defuse/releases/tag/v0.1

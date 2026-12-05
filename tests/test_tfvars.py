@@ -117,13 +117,14 @@ def all_values(**overrides: Any) -> dict[str, Any]:
         "region": "europe-west1",
         "billing_account": "0123AB-4567CD-89EF01",
         "anti_burst_enabled": False,
+        "anti_burst_monthly_percent": None,
         "anti_burst_rolling_limit": 5,
         "anti_burst_rolling_hours": 12,
         "api_calls_limit": 100_000,
         "api_calls_window_hours": 2,
         "api_calls_action": "KILL",
         "unpriced_action": "KILL",
-        "ai_review_enabled": True,
+        "update_check_enabled": False,
         "x": 1,
     }
     return values | overrides
@@ -142,6 +143,11 @@ def test_render_then_parse_round_trips() -> None:
         f'notification_channels = {{\n  all     = ["{SLACK}"]\n  silence = ["{CHAT}"]\n}}\n' in text
     )
     assert "# Extra alert channels (Slack" in text
+    assert "# API call guard: successful Google API requests" in text
+    # Every known variable sits under its own comment, none under "Kept from".
+    assert "# Monthly window: act when the estimate for the billing month" in text
+    assert "anti_burst_monthly_percent = null\n\n# Rolling window" in text
+    assert "(nothing is sent or installed).\nupdate_check_enabled = false\n" in text
     assert all(len(line) <= 88 for line in text.splitlines())
 
 
@@ -151,3 +157,9 @@ def test_render_writes_only_the_variables_given() -> None:
     assert "currency." in text  # no currency known: none named
     assert "action =" not in text
     assert "Kept from the previous file" not in text
+
+
+def test_every_variable_has_a_comment() -> None:
+    commented = [name for names, _ in tfvars.comments({}, "") for name in names]
+    assert commented == list(tfvars.VARIABLES)
+    assert set(tfvars.DEFAULTS) == set(tfvars.VARIABLES) - set(tfvars.REQUIRED)

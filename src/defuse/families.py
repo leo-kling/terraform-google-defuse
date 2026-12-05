@@ -28,6 +28,9 @@ class Family:
     group_by: tuple[str, ...] = ()
     # Labels of one usage series -> the SKUs that may price it. Empty = unpriceable.
     candidates: Callable[[Labels, Sequence[Sku]], Sequence[Sku]] = lambda _labels, skus: skus
+    # False when `candidates` had no SKU of its own for this usage and fell back
+    # to the family's most expensive one: the real price is then unknown.
+    recognised: Callable[[Labels, Sequence[Sku]], bool] = lambda _labels, _skus: True
 
 
 def _starts(prefix: str) -> Callable[[str], bool]:
@@ -92,17 +95,28 @@ def _gemini_sku(description: str, direction: str) -> list[str] | None:
 
 
 def _gemini_family(direction: str) -> Family:
-    def candidates(labels: Labels, skus: Sequence[Sku]) -> Sequence[Sku]:
+    def own(labels: Labels, skus: Sequence[Sku]) -> list[Sku] | None:
+        """The SKUs naming this model. None: not a Gemini model."""
         key = gemini_model_key(labels.get("model_user_id", ""))
         if key is None:
+            return None
+        return [s for s in skus if key in (_gemini_sku(s.description, direction) or ())]
+
+    def candidates(labels: Labels, skus: Sequence[Sku]) -> Sequence[Sku]:
+        found = own(labels, skus)
+        if found is None:
             # Not a Gemini model (Claude, Llama... report the same metric): the
             # priciest Gemini SKU could still be below its real price, so leave it
             # unpriced and let unpriced_action decide.
             return []
         # A Gemini model Defuse does not recognise (new name or naming scheme):
         # the most expensive Gemini SKU of this direction, as estimates err high.
-        # The chosen SKU's description in the estimate line shows the fallback.
-        return [s for s in skus if key in (_gemini_sku(s.description, direction) or ())] or skus
+        # `recognised` says so, and the guard e-mails it: a newer, pricier model
+        # could still cost more than that.
+        return found or skus
+
+    def recognised(labels: Labels, skus: Sequence[Sku]) -> bool:
+        return own(labels, skus) != []
 
     return Family(
         name=f"gemini_{direction}_tokens",
@@ -115,6 +129,7 @@ def _gemini_family(direction: str) -> Family:
         ),
         group_by=("resource.label.model_user_id",),
         candidates=candidates,
+        recognised=recognised,
     )
 
 

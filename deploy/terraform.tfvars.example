@@ -29,23 +29,18 @@ alert_emails = ["me@example.com"]
 # Turn the month-to-date estimate off (e.g. rolling window only).
 # anti_burst_monthly_percent = null
 
-# API call guard: count every Google API request of the project, even on APIs
+# API call guard: count the successful Google API requests of the project, even on APIs
 # Defuse cannot price (Gemini API keys from AI Studio, Maps...). ALERT e-mails
 # (once a day), KILL runs the action above. Look at your usual traffic first
-# (APIs & Services dashboard); Defuse itself makes about 150 calls an hour.
+# (APIs & Services dashboard); Defuse itself makes 150 to 250 calls an hour.
 # api_calls_limit        = 100000
 # api_calls_window_hours = 1
 # api_calls_action       = "ALERT"
 
-# Usage of a watched service that Defuse cannot price (e.g. a brand-new model):
+# Usage of a watched service that Defuse cannot price (e.g. Claude on Vertex AI):
 # ALERT e-mails once a month, KILL runs the action above (even for legitimate
 # usage that is simply not priced yet).
 # unpriced_action = "ALERT"
-
-# Daily review by Gemini (Vertex AI, in this project): e-mails a warning when
-# the last 8 days look wrong. Advice only: it never triggers the kill switch.
-# About a cent a day.
-# ai_review_enabled = true
 
 # Extra channels created in the console (Slack, Google Chat, PagerDuty...), by
 # kind of alert: all, kill_switch, alerts (warnings, errors), silence (Defuse
@@ -59,5 +54,5 @@ alert_emails = ["me@example.com"]
 # update_check_enabled = false
 
 # Turn off the anti-burst function, and with it the API call guard, the
-# self-checks, the update notice and the Gemini review (budget notifications only).
+# self-checks and the update notice (budget notifications only).
 # anti_burst_enabled = false

@@ -8,7 +8,8 @@
 
 Usage: mise run update [--yes] [--no-deploy]
 A new major version (2.0 after 1.x) may need changes to terraform.tfvars: it is
-never installed with --yes, read its release notes first.
+never installed with --yes, read its release notes first. The same goes when the
+version of the checkout cannot be told (no release tag behind it).
 """
 
 import argparse
@@ -38,6 +39,17 @@ def git(runner: Runner, *args: str) -> str:
     return out.strip()
 
 
+def current_version(runner: Runner) -> Version | None:
+    """The release the checkout is on or ahead of: the nearest vX.Y.Z tag behind HEAD.
+
+    None when there is none (no tag, shallow clone, or a tag that is not a release).
+    """
+    command = ["git", "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*"]
+    code, out = runner(command, capture=True)
+    found = latest_tag(out) if code == 0 else None
+    return found[1] if found else None
+
+
 def update(
     args: argparse.Namespace,
     runner: Runner = run_command,
@@ -58,16 +70,21 @@ def update(
     if code == 0:
         console.print(f"✔ Already up to date ({tag} or later).")
         return 0
-    current = git(runner, "describe", "--tags", "--always")
-    current_tag = latest_tag(current)
-    major = current_tag is not None and version[0] > current_tag[1][0]
-    console.print(
-        f"Defuse [bold]{current}[/] → [bold]{tag}[/]. What changed: {REPOSITORY}/releases"
-    )
-    if major:
+    shown = git(runner, "describe", "--tags", "--always")  # v1.2.0-3-g1a2b3c4, or a sha
+    current = current_version(runner)
+    console.print(f"Defuse [bold]{shown}[/] → [bold]{tag}[/]. What changed: {REPOSITORY}/releases")
+    # Unknown current version: it may be a major update, so it is treated as one.
+    if current is None or version[0] > current[0]:
+        if current is None:
+            console.print(
+                "[bold yellow]Cannot tell which version this checkout is on[/] (no release"
+                " tag behind it): this may be a new major version."
+            )
+        else:
+            console.print("[bold yellow]New major version.[/]")
         console.print(
-            "[bold yellow]New major version:[/] it may need changes to terraform.tfvars."
-            " Read the release notes before going on."
+            "A major version may need changes to terraform.tfvars. Read the release notes"
+            " before going on."
         )
         if args.yes:
             raise UpdateError(

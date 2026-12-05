@@ -8,18 +8,15 @@ locals {
 
   billing_account = var.billing_account != null ? var.billing_account : data.google_project.this.billing_account
 
-  # The review runs in the anti-burst function.
-  ai_review = var.ai_review_enabled && var.anti_burst_enabled
-
   # Needed by the project and billing account lookups below. Kept apart so
-  # that enabling another API (say, aiplatform for the Gemini review) does not
+  # that enabling another API later does not
   # defer those lookups to apply time, which would replace the budget.
   bootstrap_services = toset([
     "cloudbilling.googleapis.com",
     "cloudresourcemanager.googleapis.com",
   ])
 
-  services = toset(concat(local.ai_review ? ["aiplatform.googleapis.com"] : [], [
+  services = toset([
     "artifactregistry.googleapis.com",
     "billingbudgets.googleapis.com",
     "cloudbuild.googleapis.com",
@@ -33,7 +30,7 @@ locals {
     "pubsub.googleapis.com",
     "run.googleapis.com",
     "storage.googleapis.com",
-  ]))
+  ])
 }
 
 # --- APIs -------------------------------------------------------------------

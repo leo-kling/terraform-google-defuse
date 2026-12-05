@@ -9,7 +9,7 @@ variable "project_id" {
 }
 
 variable "region" {
-  description = "Region for the functions, the scheduler job and the source bucket."
+  description = "Region for the functions, the scheduler job, the source bucket and, unless firestore_location is set, the Firestore database."
   type        = string
   default     = "us-central1"
 
@@ -24,13 +24,14 @@ variable "monthly_budget" {
   type        = number
 
   validation {
-    condition     = var.monthly_budget > 0
-    error_message = "monthly_budget must be greater than 0."
+    # Below a cent, the budget rounds to zero and would never fire.
+    condition     = var.monthly_budget >= 0.01
+    error_message = "monthly_budget must be at least 0.01."
   }
 }
 
 variable "action" {
-  description = "What the kill switch does when the budget is reached: DISABLE_BILLING (unlink the billing account), SHUTDOWN (delete the project) or NONE (alert only)."
+  description = "What the kill switch does when the budget is reached: DISABLE_BILLING (unlink the billing account), SHUTDOWN (unlink billing, then delete the project: restorable for 30 days) or NONE (alert only)."
   type        = string
   default     = "DISABLE_BILLING"
 
@@ -97,7 +98,7 @@ variable "anti_burst_rolling_limit" {
 }
 
 variable "anti_burst_rolling_hours" {
-  description = "Length of the rolling window, in hours (1 to 744, usage metrics are kept 6 weeks)."
+  description = "Length of the rolling window, in hours (1 to 744: 31 days, the longest billing month)."
   type        = number
   default     = 24
 
@@ -108,7 +109,7 @@ variable "anti_burst_rolling_hours" {
 }
 
 variable "api_calls_limit" {
-  description = "API call guard: act when the project makes this many Google API requests over the last api_calls_window_hours, whatever the API (priced by Defuse or not, Defuse's own calls included). null (default) turns it off."
+  description = "API call guard: act when the project makes this many successful Google API requests over the last api_calls_window_hours, whatever the API (priced by Defuse or not, Defuse's own calls included). Rejected requests are not counted. null (default) turns it off."
   type        = number
   default     = null
 
@@ -141,7 +142,7 @@ variable "api_calls_action" {
 }
 
 variable "unpriced_action" {
-  description = "What the anti-burst does with usage it cannot price (a watched service, but no catalog SKU matches, so it is not in the estimate): ALERT (e-mail, once a month per kind of usage) or KILL (run the configured action, even for legitimate usage that is simply not priced yet)."
+  description = "What the anti-burst does with usage it cannot price (a watched service, but no catalog SKU matches, so it is not in the estimate; for example Claude or Llama on Vertex AI): ALERT (e-mail, once a month per kind of usage) or KILL (run the configured action, even for legitimate usage that is simply not priced yet)."
   type        = string
   default     = "ALERT"
 
@@ -168,27 +169,9 @@ variable "notification_channels" {
 }
 
 variable "update_check_enabled" {
-  description = "Once a day, the anti-burst function reads the latest Defuse release number on GitHub and e-mails when a newer one is out (once, then every 30 days). Nothing is sent or installed. Needs anti_burst_enabled."
+  description = "Once a day, the anti-burst function reads the latest Defuse release number on GitHub and e-mails when a newer one is out (once, then about every 30 days). Nothing is sent or installed. Needs anti_burst_enabled."
   type        = bool
   default     = true
-}
-
-variable "ai_review_enabled" {
-  description = "Once a day, ask Gemini (Vertex AI, in the protected project) to review the last 8 days of usage and e-mail a warning if something looks wrong. Advice only: it never triggers the kill switch. About a cent per review. Needs anti_burst_enabled."
-  type        = bool
-  default     = false
-
-  validation {
-    # The review runs in the anti-burst function: without it, it would silently never run.
-    condition     = !var.ai_review_enabled || var.anti_burst_enabled
-    error_message = "ai_review_enabled needs anti_burst_enabled = true (the review runs in the anti-burst function)."
-  }
-}
-
-variable "ai_review_model" {
-  description = "Gemini model on Vertex AI used by the daily review."
-  type        = string
-  default     = "gemini-3.8-flash"
 }
 
 variable "firestore_database" {

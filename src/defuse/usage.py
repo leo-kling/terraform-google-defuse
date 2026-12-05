@@ -31,12 +31,6 @@ class Series:
     total: float  # base units: ops, bytes, tokens...
 
 
-@dataclass(frozen=True, slots=True)
-class DailySeries:
-    labels: dict[str, str]
-    days: list[float]  # days[0]: the last 24 hours, days[1]: the 24 hours before...
-
-
 class MetricClient(Protocol):
     def list_time_series(self, *, request: dict[str, Any]) -> Iterable[Any]: ...
 
@@ -75,29 +69,6 @@ class UsageReader:
         """
         return self._sum(API_CALLS_FILTER, API_CALLS_GROUP_BY, start, now)
 
-    def daily(self, family: Family, days: int, now: datetime) -> list[DailySeries]:
-        """Usage per series for each of the last `days` periods of 24 hours."""
-        return self._daily(_family_filter(family), family.group_by, days, now)
-
-    def daily_api_calls(self, days: int, now: datetime) -> list[DailySeries]:
-        """Successful API requests per API, per 24 hours: same filter as `api_calls`."""
-        return self._daily(API_CALLS_FILTER, API_CALLS_GROUP_BY, days, now)
-
-    def _daily(
-        self, metric_filter: str, group_by: Sequence[str], days: int, now: datetime
-    ) -> list[DailySeries]:
-        day = timedelta(days=1)
-        out = []
-        for ts in self._query(metric_filter, group_by, now - days * day, now, day):
-            totals = [0.0] * days
-            for point in ts.points:
-                # Buckets end at now, now - 1 day...: the age gives the index.
-                age = round((now - point.interval.end_time) / day)
-                if 0 <= age < days:
-                    totals[age] += _value(point)
-            out.append(DailySeries(labels=_labels(ts), days=totals))
-        return out
-
     def _sum(
         self, metric_filter: str, group_by: Sequence[str], start: datetime, now: datetime
     ) -> list[Series]:
@@ -119,8 +90,9 @@ class UsageReader:
     ) -> Iterable[Any]:
         from google.cloud import monitoring_v3  # noqa: PLC0415 - keep cold starts light
 
-        client = self._client or monitoring_v3.MetricServiceClient()
-        return client.list_time_series(
+        if self._client is None:
+            self._client = monitoring_v3.MetricServiceClient()  # one channel for the run
+        return self._client.list_time_series(
             request={
                 "name": f"projects/{self.project_id}",
                 "filter": metric_filter,

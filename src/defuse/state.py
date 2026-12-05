@@ -34,9 +34,18 @@ class Store(Protocol):
 
 class FirestoreStore:
     def __init__(self, project_id: str, database: str) -> None:
-        from google.cloud import firestore  # noqa: PLC0415 - keep cold starts light
+        self._project_id = project_id
+        self._database = database
+        self._client: Any = None
 
-        self._db = firestore.Client(project=project_id, database=database)
+    @property
+    def _db(self) -> Any:
+        # Created on first use: building a State never fails, reading it may.
+        if self._client is None:
+            from google.cloud import firestore  # noqa: PLC0415 - keep cold starts light
+
+            self._client = firestore.Client(project=self._project_id, database=self._database)
+        return self._client
 
     def get(self, key: str) -> dict[str, Any] | None:
         snapshot = self._db.collection("state").document(key).get()
@@ -52,6 +61,8 @@ class FirestoreStore:
 class State:
     def __init__(self, store: Store) -> None:
         self._store = store
+        # What this instance alerted on while Firestore was failing.
+        self._sent_in_memory: dict[str, str] = {}
 
     def load_catalog(self) -> CatalogSnapshot | None:
         doc = self._store.get("catalog")
@@ -97,10 +108,17 @@ class State:
         self._store.set("health", doc)
 
     def alert_once(self, key: str, now: datetime, period_key: str) -> bool:
-        """should_alert(), but True when Firestore fails: two e-mails beat none."""
+        """should_alert(), but True when Firestore fails: two e-mails beat none.
+
+        Not one every 5 minutes though: Cloud Monitoring stops notifying after 20
+        a day per policy. While Firestore fails, this instance remembers.
+        """
         try:
             return self.should_alert(key, now, period_key)
         except Exception:
+            if self._sent_in_memory.get(key) == period_key:
+                return False
+            self._sent_in_memory[key] = period_key
             log.error("Cannot read alert history from Firestore, alerting anyway.", exc_info=True)
             return True
 

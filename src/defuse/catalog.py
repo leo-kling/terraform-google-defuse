@@ -1,6 +1,6 @@
 """Resolved SKU prices per family, cached in Firestore.
 
-The Cloud Billing Catalog is read at most every `refresh_hours`: each refresh
+The Cloud Billing Catalog is read at most every REFRESH_HOURS: each refresh
 resolves every family's SKUs again (new models, regions, prices) and reports
 what changed. Between refreshes, a run costs a single Firestore read.
 """
@@ -15,6 +15,7 @@ from defuse.pricing import Sku, Tier, max_cost
 from defuse.state import Catalog, CatalogSnapshot, State
 
 SkuFetcher = Callable[[str, str], Iterable[Sku]]  # (service_id, currency) -> SKUs
+REFRESH_HOURS = 6.0
 
 
 def fetch_catalog_skus(service_id: str, currency: str) -> Iterable[Sku]:
@@ -64,13 +65,11 @@ class CatalogCache:
         self,
         *,
         currency: str,
-        refresh_hours: float,
         state: State,
         fetch_skus: SkuFetcher = fetch_catalog_skus,
         families: Sequence[Family] = FAMILIES,
     ) -> None:
         self.currency = currency
-        self.refresh_hours = refresh_hours
         self.state = state
         self.fetch_skus = fetch_skus
         self.families = families
@@ -80,7 +79,7 @@ class CatalogCache:
         cached = self._load_cached()
         if cached and cached.currency != self.currency:
             cached = None  # prices in another currency are useless
-        max_age = timedelta(hours=self.refresh_hours)
+        max_age = timedelta(hours=REFRESH_HOURS)
         # A cache resolved for other families (a Defuse upgrade added or renamed
         # one) would leave that usage unpriced until the next refresh.
         same_families = cached and set(cached.families) == {f.name for f in self.families}

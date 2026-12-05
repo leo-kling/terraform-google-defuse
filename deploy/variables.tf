@@ -59,7 +59,7 @@ variable "anti_burst_enabled" {
 }
 
 variable "api_calls_limit" {
-  description = "Act when the project makes this many Google API requests over api_calls_window_hours, whatever the API. null = off."
+  description = "Act when the project makes this many successful Google API requests over api_calls_window_hours, whatever the API. null = off."
   type        = number
   default     = null
 }
@@ -92,10 +92,4 @@ variable "update_check_enabled" {
   description = "E-mail when a newer Defuse release is out (reads GitHub once a day, sends nothing)."
   type        = bool
   default     = true
-}
-
-variable "ai_review_enabled" {
-  description = "Once a day, Gemini reviews the last 8 days of usage and e-mails a warning if something looks wrong. Advice only, about a cent a day."
-  type        = bool
-  default     = false
 }

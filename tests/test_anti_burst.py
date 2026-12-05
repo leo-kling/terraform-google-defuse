@@ -17,6 +17,18 @@ NOW = datetime(2026, 12, 15, 12, tzinfo=UTC)
 
 FAMILY = Family(name="reads", service_id="SVC", matches=lambda d: d.startswith("Reads"), metric="m")
 OTHER = Family(name="other", service_id="SVC", matches=lambda d: d.startswith("Other"), metric="m2")
+# Prices only the usage whose model is named in a SKU; "new-*" models fall back.
+PICKY = Family(
+    name="picky",
+    service_id="SVC",
+    matches=lambda d: d.startswith("Picky"),
+    metric="m4",
+    candidates=lambda labels, skus: (
+        [s for s in skus if s.description.endswith(labels["model"])]
+        or (skus if labels["model"].startswith("new-") else [])
+    ),
+    recognised=lambda labels, skus: any(s.description.endswith(labels["model"]) for s in skus),
+)
 
 
 def sku(sku_id: str, description: str, unit_price: float) -> Sku:
@@ -161,20 +173,40 @@ def test_unpriced_usage_alerts_once_a_month(store: MemoryStore, logs: Logs) -> N
 def test_unpriced_usage_kill_runs_the_action(store: MemoryStore, logs: Logs) -> None:
     guard, kill_switch, _ = make(
         store,
-        # "other" has no SKU in the catalog: its usage cannot be priced.
-        {"reads": [Series({}, 1)], "other": [Series({"model": "x"}, 10)]},
-        skus=[sku("A", "Reads Iowa", 1e-6)],
-        families=(FAMILY, OTHER),
+        # PICKY has SKUs, but none for this model: its usage cannot be priced.
+        {"reads": [Series({}, 1)], "picky": [Series({"model": "x"}, 10)]},
+        skus=[sku("A", "Reads Iowa", 1e-6), sku("P", "Picky y", 1.0)],
+        families=(FAMILY, PICKY),
         rolling_limit=100,  # two windows see the same usage: one trigger only
         unpriced_action=GuardAction.KILL,
     )
     report = guard.run(NOW)
     assert report["exceeded"]
-    assert report["unpriced"] == [{"family": "other", "labels": {"model": "x"}, "usage": 10}]
+    assert report["unpriced"] == [{"family": "picky", "labels": {"model": "x"}, "usage": 10}]
     [reason] = kill_switch.reasons
     assert "cannot price" in reason
-    assert "other {'model': 'x'} (10)" in reason
+    assert "picky {'model': 'x'} (10)" in reason
     assert not [a for a in logs.alerts if "cannot price" in a["message"]]
+
+
+def test_unpriced_kill_never_fires_for_a_family_without_any_sku(
+    store: MemoryStore, logs: Logs
+) -> None:
+    """A rule that matches nothing in the catalog is Defuse's fault, not suspicious
+    usage: with KILL, Defuse's own Firestore reads would cut billing (or delete the
+    project). It is e-mailed instead."""
+    guard, kill_switch, _ = make(
+        store,
+        {"reads": [Series({}, 1)], "other": [Series({}, 4)]},
+        skus=[sku("A", "Reads Iowa", 1e-6)],  # nothing for "other"
+        families=(FAMILY, OTHER),
+        unpriced_action=GuardAction.KILL,
+    )
+    report = guard.run(NOW)
+    assert kill_switch.reasons == []
+    assert not report["exceeded"]
+    assert [a for a in logs.alerts if "cannot price" in a["message"]]
+    assert any("No SKU matches family other" in e["message"] for e in logs.errors)
 
 
 def test_unpriced_usage_kill_with_action_none_only_alerts(store: MemoryStore, logs: Logs) -> None:
@@ -579,3 +611,91 @@ def test_api_call_guard_alerts_when_it_sees_no_call_at_all(store: MemoryStore, l
     usage["api_calls"] = [Series({"service": "firestore.googleapis.com"}, 150)]
     guard.run(NOW + timedelta(hours=2))
     assert store.docs["health"] == {}
+
+
+# --- Fallback prices and trend -------------------------------------------------------------
+
+
+def test_usage_priced_by_fallback_is_counted_and_e_mailed_once_a_month(
+    store: MemoryStore, logs: Logs
+) -> None:
+    """A model with no SKU of its own is counted at the family's highest price. The real
+    price may be higher: say so, even with unpriced_action KILL (the usage IS priced)."""
+    guard, kill_switch, _ = make(
+        store,
+        {"picky": [Series({"model": "new-ultra"}, 2)]},
+        skus=[sku("P1", "Picky small", 0.5), sku("P2", "Picky large", 2.0)],
+        families=(PICKY,),
+        unpriced_action=GuardAction.KILL,
+    )
+    report = guard.run(NOW)
+    guard.run(NOW + timedelta(minutes=5))
+    [line] = report["windows"][0]["lines"]
+    assert (line["cost"], line["sku"], line["fallback"]) == (4.0, "P2", True)
+    [alert] = [a for a in logs.alerts if "has no price for" in a["message"]]
+    assert "Picky large" in alert["message"]
+    assert kill_switch.reasons == []
+    assert "unpriced" not in report
+
+
+def test_recognised_usage_has_no_fallback_flag(store: MemoryStore, logs: Logs) -> None:
+    guard, _, _ = make(
+        store,
+        {"picky": [Series({"model": "small"}, 2)]},
+        skus=[sku("P1", "Picky small", 0.5)],
+        families=(PICKY,),
+    )
+    [line] = guard.run(NOW)["windows"][0]["lines"]
+    assert "fallback" not in line
+    assert logs.alerts == []
+
+
+def trend_alerts(logs: Logs) -> list[dict[str, Any]]:
+    return [a for a in logs.alerts if "At this month's pace" in a["message"]]
+
+
+def test_trend_e_mails_once_a_month_when_the_pace_reaches_the_limit(
+    store: MemoryStore, logs: Logs
+) -> None:
+    # 14.5 days in (billing month, Pacific time), 6 of 10 USD spent: the limit
+    # falls around day 24. Nothing is cut.
+    guard, kill_switch, _ = make(store, {"reads": [Series({}, 3_000_000)]})
+    report = guard.run(NOW)
+    guard.run(NOW + timedelta(minutes=5))
+    assert report["windows"][0]["limit_reached_on"] == "2026-12-24"
+    [alert] = trend_alerts(logs)
+    assert "around 2026-12-24" in alert["message"]
+    assert "6.00 / 10.00 USD" in alert["message"]
+    assert kill_switch.reasons == []
+    assert not report["exceeded"]
+
+
+def test_trend_is_silent_when_the_month_ends_before_the_limit(
+    store: MemoryStore, logs: Logs
+) -> None:
+    guard, _, _ = make(store, {"reads": [Series({}, 2_000_000)]})  # 4 USD in 14 days
+    assert guard.run(NOW)["windows"][0]["limit_reached_on"] is None
+    assert trend_alerts(logs) == []
+
+
+def test_trend_waits_for_a_few_days_of_the_month(store: MemoryStore, logs: Logs) -> None:
+    """One busy hour on the 1st is not a pace."""
+    guard, _, _ = make(store, {"reads": [Series({}, 3_000_000)]})
+    early = datetime(2026, 12, 2, 12, tzinfo=UTC)
+    assert guard.run(early)["windows"][0]["limit_reached_on"] is None
+    assert trend_alerts(logs) == []
+
+
+def test_bad_guard_settings_stop_the_guard_not_the_kill_switch(store: MemoryStore) -> None:
+    guard, _, _ = make(store, {})
+    guard.settings = replace(guard.settings, invalid=("DEFUSE_API_CALLS_LIMIT must be > 0",))
+    with pytest.raises(ValueError, match="invalid anti-burst settings: DEFUSE_API_CALLS_LIMIT"):
+        guard.run(NOW)
+
+
+def test_canary_family_exists() -> None:
+    """health.py finds its canary by name: renaming the family would silently drop the check."""
+    from defuse.families import FAMILIES  # noqa: PLC0415
+    from defuse.health import CANARY_FAMILY  # noqa: PLC0415
+
+    assert CANARY_FAMILY in {f.name for f in FAMILIES}

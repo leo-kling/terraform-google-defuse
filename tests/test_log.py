@@ -53,3 +53,20 @@ def test_no_alert_no_line(logs: Logs) -> None:
     with log.batched_alerts():
         log.info("routine")
     assert logs.alerts == []
+
+
+def test_firestore_down_alerts_once_per_period_not_every_run(logs: Logs) -> None:
+    """Fail open, but not every 5 minutes: Cloud Monitoring stops after 20 a day."""
+    from datetime import UTC, datetime  # noqa: PLC0415
+
+    from defuse.state import State  # noqa: PLC0415
+
+    class Down:
+        def get(self, _key: str) -> None:
+            raise RuntimeError("firestore down")
+
+    state = State(Down())  # type: ignore[arg-type]
+    now = datetime(2026, 12, 15, tzinfo=UTC)
+    assert [state.alert_once("k", now, "2026-12-15") for _ in range(3)] == [True, False, False]
+    assert state.alert_once("k", now, "2026-12-16")
+    assert state.alert_once("other", now, "2026-12-15")

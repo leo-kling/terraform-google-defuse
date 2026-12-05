@@ -166,3 +166,16 @@ def test_non_gemini_model_stays_unpriced(
     """Claude, Llama... report the same metric, but a Gemini price could be too low
     for them: unpriced, so unpriced_action applies."""
     assert price(catalog, family, {"model_user_id": model}, 10) == (0.0, None)
+
+
+def test_only_a_gemini_model_without_its_own_sku_is_a_fallback(
+    catalog: dict[str, list[Sku]],
+) -> None:
+    """`recognised` is what makes the guard e-mail a fallback price."""
+    family = BY_NAME["gemini_output_tokens"]
+    skus = family_skus(catalog, family)
+    assert family.recognised({"model_user_id": "gemini-2.5-flash"}, skus)
+    assert not family.recognised({"model_user_id": "gemini-99-ultra"}, skus)
+    # Not Gemini: unpriced, not a fallback.
+    assert family.recognised({"model_user_id": "claude-opus-4"}, skus)
+    assert BY_NAME["firestore_reads"].recognised({}, [])

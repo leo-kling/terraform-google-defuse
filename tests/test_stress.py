@@ -1,5 +1,4 @@
-"""tools/stress.py (and the gcp.py helpers it uses): pure helpers and generators against
-fake sessions (no network)."""
+"""tools/stress.py: pure helpers and generators against fake sessions (no network)."""
 
 import json
 import threading
@@ -58,24 +57,6 @@ def error_body(message: str, status: str, reason: str = "") -> dict[str, Any]:
     return {"error": {"message": message, "status": status, "details": details}}
 
 
-@pytest.mark.parametrize(
-    ("value", "valid"),
-    [
-        ("my-sandbox-123", True),
-        ("modular-granite-516716-i4", True),
-        ("abcdef", True),
-        ("abcde", False),  # too short
-        ("a" * 31, False),
-        ("1project", False),
-        ("my-project-", False),
-        ("My-Project", False),
-        ("my_project", False),
-    ],
-)
-def test_valid_project_id(value: str, valid: bool) -> None:
-    assert gcp.valid_project_id(value) is valid
-
-
 def test_read_tfvars_keeps_string_settings_only(tmp_path: Path) -> None:
     path = tmp_path / "terraform.tfvars"
     path.write_text(
@@ -124,16 +105,6 @@ def test_defaults_stay_far_below_the_max_cost() -> None:
     counts = {"firestore": 500, "bigquery": 20, "gemini": 20}
     steps = stress.build_plan(counts, stress.GENERATORS, 1.0, "d", "m")
     assert sum(s.max_cost for s in steps) < 0.10
-
-
-def test_api_error_parse_reads_status_and_reasons() -> None:
-    body = error_body("Vertex AI API has not been used", "PERMISSION_DENIED", "SERVICE_DISABLED")
-    error = gcp.ApiError.parse(403, json.dumps(body))
-    assert error.reasons == {"PERMISSION_DENIED", "SERVICE_DISABLED"}
-    assert error.message == "Vertex AI API has not been used"
-    listed = gcp.ApiError.parse(404, json.dumps([{"error": {"message": "gone"}}]))
-    assert listed.message == "gone"
-    assert gcp.ApiError.parse(502, "<html>Bad gateway</html>").message == "<html>Bad gateway</html>"
 
 
 @pytest.mark.parametrize(

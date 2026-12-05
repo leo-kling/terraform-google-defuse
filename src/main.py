@@ -9,7 +9,6 @@ from defuse import budget, log
 from defuse.anti_burst import AntiBurst
 from defuse.config import Action, Settings
 from defuse.kill_switch import KillSwitch
-from defuse.review import Reviewer, VertexGemini
 from defuse.state import FirestoreStore, State
 from defuse.update import check_for_update
 from defuse.usage import BILLING_TZ, UsageReader, billing_month_start
@@ -20,6 +19,15 @@ log.setup()
 @functions_framework.cloud_event
 def kill_switch(cloud_event: Any) -> None:
     """Budget notification from Pub/Sub. Raising makes Pub/Sub retry."""
+    try:
+        _kill_switch(cloud_event)
+    except Exception as err:
+        # Logged here so that the e-mail says what failed, then raised for the retry.
+        log.error(f"Kill switch run failed: {err}", exc_info=True)
+        raise
+
+
+def _kill_switch(cloud_event: Any) -> None:
     settings = Settings.from_env()
     try:
         message = cloud_event.data["message"]
@@ -45,7 +53,9 @@ def kill_switch(cloud_event: Any) -> None:
         f"cost {notification.cost} {notification.currency} "
         f">= budget {notification.budget} {notification.currency}"
     )
-    month_start = billing_month_start(datetime.now(UTC))
+    now = datetime.now(UTC)
+    state = State(FirestoreStore(settings.project_id, settings.firestore_database))
+    month_start = billing_month_start(now)
     start = notification.period_start
     # A day of margin, so that this month's notifications are never taken for
     # last month's, whatever time zone Google writes the period start in.
@@ -53,7 +63,7 @@ def kill_switch(cloud_event: Any) -> None:
         # Last month's totals (sent for a few days after the month ends, or a
         # late redelivery): cutting billing now would not undo that spend.
         period = f"{start.astimezone(BILLING_TZ):%Y-%m}"
-        if notification.exceeded and first_alert(settings, "budget_past", period):
+        if notification.exceeded and state.alert_once("budget_past", now, period):
             log.alert(
                 f"Last month's budget was exceeded on {settings.project_id} ({amounts}). Defuse"
                 " does not act on a closed month: check that nothing is still running."
@@ -62,68 +72,38 @@ def kill_switch(cloud_event: Any) -> None:
             log.info("Notification about a past billing month, ignored.")
         return
     if notification.exceeded:
-        if settings.action is Action.NONE and not first_alert(
-            settings, "budget", f"{month_start:%Y-%m}"
+        if settings.action is Action.NONE and not state.alert_once(
+            "budget", now, f"{month_start:%Y-%m}"
         ):
             # Google keeps notifying several times a day: one e-mail a month is enough.
             log.info("Budget exceeded, already alerted this month.")
             return
-        KillSwitch(settings.project_id, settings.action).trigger(amounts)
-
-
-def first_alert(settings: Settings, key: str, period: str) -> bool:
-    """True the first time `key` is seen in `period`. Fails open: two e-mails beat none."""
-    try:
-        state = State(FirestoreStore(settings.project_id, settings.firestore_database))
-    except Exception:
-        log.error("Cannot read alert history from Firestore, alerting anyway.", exc_info=True)
-        return True
-    return state.alert_once(key, datetime.now(UTC), period)
+        KillSwitch(settings.project_id, settings.action, state=state).trigger(amounts)
 
 
 @functions_framework.http
-def anti_burst(request: Any) -> tuple[dict[str, Any], int]:
-    """Called by Cloud Scheduler (authenticated, never public): every 5 minutes
-    for the guard, and once a day with {"task": "review"} for the Gemini review."""
+def anti_burst(_request: Any) -> tuple[dict[str, Any], int]:
+    """Called by Cloud Scheduler every 5 minutes (authenticated, never public)."""
+    try:
+        with log.batched_alerts():
+            return _anti_burst(), 200
+    except Exception as err:
+        # Logged here so that the e-mail says what failed.
+        log.error(f"Anti-burst run failed: {err}", exc_info=True)
+        raise
+
+
+def _anti_burst() -> dict[str, Any]:
     settings = Settings.from_env()
     state = State(FirestoreStore(settings.project_id, settings.firestore_database))
-    usage = UsageReader(settings.project_id)
     guard = AntiBurst(
         settings=settings,
         state=state,
-        usage=usage,
-        kill_switch=KillSwitch(settings.project_id, settings.action),
+        usage=UsageReader(settings.project_id),
+        kill_switch=KillSwitch(settings.project_id, settings.action, state=state),
     )
     now = datetime.now(UTC)
-    body = request.get_json(silent=True) if request is not None else None
-    with log.batched_alerts():
-        return _anti_burst(
-            settings=settings, state=state, usage=usage, guard=guard, body=body, now=now
-        )
-
-
-def _anti_burst(
-    *,
-    settings: Settings,
-    state: State,
-    usage: UsageReader,
-    guard: AntiBurst,
-    body: Any,
-    now: datetime,
-) -> tuple[dict[str, Any], int]:
-    if isinstance(body, dict) and body.get("task") == "review":
-        if not settings.ai_review:
-            log.warning("Gemini review requested but not enabled (ai_review_enabled).")
-            return {"review": None, "error": "disabled"}, 200
-        reviewer = Reviewer(
-            settings=settings,
-            catalog=guard.catalog,
-            usage=usage,
-            state=state,
-            gemini=VertexGemini(settings.project_id, settings.ai_review_model),
-        )
-        return reviewer.run(now), 200
     report = guard.run(now)
     if settings.update_check:
         report["newer_release"] = check_for_update(settings.project_id, state, now)
-    return report, 200
+    return report

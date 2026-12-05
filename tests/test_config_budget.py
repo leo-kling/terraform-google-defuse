@@ -25,7 +25,7 @@ def test_settings_defaults() -> None:
     assert settings.api_calls_limit is None
     assert settings.api_calls_action is GuardAction.ALERT
     assert settings.unpriced_action is GuardAction.ALERT
-    assert settings.ai_review is False
+    assert settings.invalid == ()
 
 
 def test_settings_threshold() -> None:
@@ -68,16 +68,27 @@ def test_settings_api_call_guard() -> None:
 def test_settings_unpriced_action() -> None:
     settings = Settings.from_env({**ENV, "DEFUSE_UNPRICED_ACTION": "kill"})
     assert settings.unpriced_action is GuardAction.KILL
-    with pytest.raises(ValueError, match="DEFUSE_UNPRICED_ACTION must be one of ALERT, KILL"):
-        Settings.from_env({**ENV, "DEFUSE_UNPRICED_ACTION": "PANIC"})
 
 
-def test_settings_ai_review() -> None:
-    settings = Settings.from_env(
-        {**ENV, "DEFUSE_AI_REVIEW": "on", "DEFUSE_AI_REVIEW_MODEL": "gemini-x"}
-    )
-    assert (settings.ai_review, settings.ai_review_model) == (True, "gemini-x")
-    assert Settings.from_env({**ENV, "DEFUSE_AI_REVIEW": "off"}).ai_review is False
+@pytest.mark.parametrize(
+    ("override", "message"),
+    [
+        ({"DEFUSE_UNPRICED_ACTION": "PANIC"}, "DEFUSE_UNPRICED_ACTION must be one of ALERT, KILL"),
+        ({"DEFUSE_API_CALLS_ACTION": "PANIC"}, "DEFUSE_API_CALLS_ACTION must be one of"),
+        ({"DEFUSE_API_CALLS_LIMIT": "-1"}, "DEFUSE_API_CALLS_LIMIT must be > 0"),
+        ({"DEFUSE_ANTI_BURST_ROLLING_HOURS": "0"}, "DEFUSE_ANTI_BURST_ROLLING_HOURS must be > 0"),
+        ({"DEFUSE_ANTI_BURST_MONTHLY_PERCENT": "abc"}, "must be a number"),
+    ],
+)
+def test_bad_guard_settings_are_kept_for_the_guard_not_raised(
+    override: dict[str, str], message: str
+) -> None:
+    """A bad anti-burst setting must never stop the budget kill switch, which reads
+    the same configuration: the guard refuses to run with them (AntiBurst._windows)."""
+    settings = Settings.from_env({**ENV, **override})
+    [problem] = settings.invalid
+    assert message in problem
+    assert Settings.from_env(ENV).invalid == ()
 
 
 @pytest.mark.parametrize(
@@ -87,11 +98,6 @@ def test_settings_ai_review() -> None:
         ({"DEFUSE_MONTHLY_BUDGET": "abc"}, "must be a number"),
         ({"DEFUSE_MONTHLY_BUDGET": "0"}, "must be > 0"),
         ({"DEFUSE_ACTION": "EXPLODE"}, "must be one of"),
-        (
-            {"DEFUSE_API_CALLS_ACTION": "PANIC"},
-            "DEFUSE_API_CALLS_ACTION must be one of ALERT, KILL",
-        ),
-        ({"DEFUSE_API_CALLS_LIMIT": "-1"}, "must be > 0"),
     ],
 )
 def test_settings_rejects_bad_values(override: dict[str, str], message: str) -> None:

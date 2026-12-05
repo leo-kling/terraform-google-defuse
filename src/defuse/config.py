@@ -1,6 +1,7 @@
 """Runtime settings, read once from the environment set by the OpenTofu module."""
 
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -39,14 +40,14 @@ class Settings:
     # Usage of a watched service that no catalog SKU matches (so not counted in
     # the estimate): e-mail once a month (ALERT), or run the action (KILL).
     unpriced_action: GuardAction = GuardAction.ALERT
-    # Optional daily review of the usage by Gemini (advice only, never acts).
-    ai_review: bool = False
-    ai_review_model: str = "gemini-3.8-flash"
     # Once a day, e-mail when a newer Defuse release is out (reads GitHub, sends nothing).
     update_check: bool = True
     firestore_database: str = "defuse"
-    catalog_refresh_hours: float = 6.0
     budget_id: str = ""  # only notifications from this budget are trusted
+    # Guard settings that could not be read (their defaults are used instead).
+    # Not raised here: a bad anti-burst setting must never stop the budget kill
+    # switch, which reads the same configuration. The guard refuses to run.
+    invalid: tuple[str, ...] = ()
 
     @property
     def anti_burst_monthly_limit(self) -> float | None:
@@ -94,21 +95,41 @@ class Settings:
                 allowed = ", ".join(e.value for e in enum)
                 raise ValueError(f"{name} must be one of {allowed}, got {raw!r}") from err
 
+        invalid: list[str] = []
+
+        def guard[T](read: Callable[[], T], default: T) -> T:
+            try:
+                return read()
+            except ValueError as err:
+                invalid.append(str(err))
+                return default
+
+        alert = GuardAction.ALERT
+        whole_budget: float | None = 100.0
         return cls(
             project_id=required("DEFUSE_PROJECT_ID"),
             action=choice("DEFUSE_ACTION", Action, Action.DISABLE_BILLING),
             monthly_budget=number("DEFUSE_MONTHLY_BUDGET"),
             currency=required("DEFUSE_CURRENCY").upper(),
-            anti_burst_monthly_percent=optional("DEFUSE_ANTI_BURST_MONTHLY_PERCENT", 100.0),
-            anti_burst_rolling_limit=optional("DEFUSE_ANTI_BURST_ROLLING_LIMIT", None),
-            anti_burst_rolling_hours=number("DEFUSE_ANTI_BURST_ROLLING_HOURS", 24.0),
-            api_calls_limit=optional("DEFUSE_API_CALLS_LIMIT", None),
-            api_calls_window_hours=number("DEFUSE_API_CALLS_WINDOW_HOURS", 1.0),
-            api_calls_action=choice("DEFUSE_API_CALLS_ACTION", GuardAction, GuardAction.ALERT),
-            unpriced_action=choice("DEFUSE_UNPRICED_ACTION", GuardAction, GuardAction.ALERT),
-            ai_review=text("DEFUSE_AI_REVIEW").lower() == "on",
-            ai_review_model=text("DEFUSE_AI_REVIEW_MODEL", "gemini-3.8-flash"),
+            anti_burst_monthly_percent=guard(
+                lambda: optional("DEFUSE_ANTI_BURST_MONTHLY_PERCENT", 100.0), whole_budget
+            ),
+            anti_burst_rolling_limit=guard(
+                lambda: optional("DEFUSE_ANTI_BURST_ROLLING_LIMIT", None), None
+            ),
+            anti_burst_rolling_hours=guard(
+                lambda: number("DEFUSE_ANTI_BURST_ROLLING_HOURS", 24.0), 24.0
+            ),
+            api_calls_limit=guard(lambda: optional("DEFUSE_API_CALLS_LIMIT", None), None),
+            api_calls_window_hours=guard(lambda: number("DEFUSE_API_CALLS_WINDOW_HOURS", 1.0), 1.0),
+            api_calls_action=guard(
+                lambda: choice("DEFUSE_API_CALLS_ACTION", GuardAction, alert), alert
+            ),
+            unpriced_action=guard(
+                lambda: choice("DEFUSE_UNPRICED_ACTION", GuardAction, alert), alert
+            ),
             update_check=text("DEFUSE_UPDATE_CHECK").lower() != "off",
             firestore_database=text("DEFUSE_FIRESTORE_DATABASE", "defuse"),
             budget_id=text("DEFUSE_BUDGET_ID"),
+            invalid=tuple(invalid),
         )

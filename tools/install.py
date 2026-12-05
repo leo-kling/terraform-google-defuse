@@ -8,24 +8,26 @@
   4. pre-flight  enables cloudresourcemanager + cloudbilling (OpenTofu needs them
                  before it can even plan), checks that billing is linked, reads the
                  billing account currency
-  5. questions   budget, action, e-mails, region, optional rolling window, API
-                 call guard, notification channel (Slack...) and daily Gemini
-                 review. Defaults come from
-                 deploy/terraform.tfvars: re-running the installer is how you
-                 change the settings
+  5. questions   five: project (step 3), monthly budget, action, alert e-mails and
+                 region. Then "Adjust advanced settings?" (default No) opens the
+                 others: rolling window, API call guard, unpriced usage, notification
+                 channel (Slack...). Defaults come from deploy/terraform.tfvars, and
+                 what is not asked keeps its value from that file: re-running the
+                 installer is how you change the settings
   6. tfvars      writes deploy/terraform.tfvars (the previous one is kept as .bak)
   7. deploy      summary, then `tofu init` and `tofu apply` (OpenTofu shows its plan
                  and asks for "yes")
 
-Every question has a flag that skips it, and --yes skips the confirmations, so the
+Every question has a flag that skips it (advanced settings included: their flags
+work without the "advanced" question), and --yes skips the confirmations, so the
 installer also runs without a terminal (CI, scripts) when given enough flags.
 
 Usage: mise run install [--project ID] [--budget 50] [--action DISABLE_BILLING|SHUTDOWN|NONE]
          [--emails me@example.com,you@example.com] [--region europe-west1]
          [--rolling-limit 5|off] [--rolling-hours 24]
          [--api-calls-limit 100000|off] [--api-calls-window-hours 1]
-         [--api-calls-action ALERT|KILL] [--notification-channel NAME|off]
-         [--ai-review on|off] [--yes] [--no-apply]
+         [--api-calls-action ALERT|KILL] [--unpriced-action ALERT|KILL]
+         [--notification-channel NAME|off] [--yes] [--no-apply]
   --no-apply  write deploy/terraform.tfvars and stop (deploy later: mise run deploy)
 """
 
@@ -54,6 +56,7 @@ from tfvars import (
     VARIABLES,
     TfvarsError,
     fmt_number,
+    hcl,
     parse_tfvars,
     render_tfvars,
 )
@@ -93,10 +96,20 @@ REGION = re.compile(r"^[a-z]+-[a-z]+[0-9]+$")  # the module's own validation
 EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 CHANNEL = re.compile(r"^projects/[^/]+/notificationChannels/[^/]+$")  # the module's validation
 MAX_EMAILS = 5
-MAX_HOURS = 744  # usage metrics are kept 6 weeks
+MAX_HOURS = 744  # 31 days, the longest billing month
+MIN_BUDGET = 0.01  # the module's own validation
 OFF = "off"  # flag value turning an optional guard off
+# The five questions always asked; the other settings are the advanced ones.
+ESSENTIAL = ("project_id", "monthly_budget", "action", "alert_emails", "region")
 # Not asked: kept as they are in the previous file.
-NOT_ASKED = ("billing_account", "anti_burst_enabled")
+NOT_ASKED = (
+    "billing_account",
+    "anti_burst_enabled",
+    "anti_burst_monthly_percent",
+    "update_check_enabled",
+)
+# Variables of older versions (the Gemini review): dropped from the previous file.
+REMOVED = ("ai_review_enabled", "ai_review_model")
 
 
 class InstallError(Exception):
@@ -106,18 +119,26 @@ class InstallError(Exception):
 # --- Answers: validation -------------------------------------------------------------
 
 
-def parse_amount(text: str) -> float:
+def parse_amount(text: str | float) -> float:
     """A positive amount. `1 000` and `1_000` are 1000; `12,5` and `12,50` are 12.5.
 
-    A comma followed by exactly 3 digits (`1,000`) is refused: a thousands separator
-    or a decimal comma? Read wrong, a budget of 1000 would become 1, and the kill
-    switch would fire at 1.
+    A comma or a dot followed by exactly 3 digits (`1,000`, `1.000`) is refused: a
+    thousands separator or a decimal mark? Read wrong, a budget of 1000 would become 1,
+    and the kill switch would fire at 1. `0.125` can only be a decimal, and a number
+    (from terraform.tfvars) is not text: both are read as they are.
     """
-    raw = re.sub(r"[\s_]", "", str(text))
-    if re.search(r",\d{3}(?!\d)", raw):
-        raise ValueError(
-            f"Ambiguous amount: {text!r}. Type 1000 for a thousand, or 1.5 for a decimal."
-        )
+    if isinstance(text, int | float):
+        raw = repr(float(text))
+    else:
+        raw = re.sub(r"[\s_]", "", str(text))
+        if re.search(r",\d{3}(?!\d)", raw):
+            raise ValueError(
+                f"Ambiguous amount: {text!r}. Type 1000 for a thousand, or 1.5 for a decimal."
+            )
+        if re.search(r"\.\d{3}(?!\d)", raw) and not re.fullmatch(r"0*\.\d{3}", raw):
+            raise ValueError(
+                f"Ambiguous amount: {text!r}. Type 1000 for a thousand, or 1.0 for one."
+            )
     if re.fullmatch(r"-?\d+,\d{1,2}", raw):
         raw = raw.replace(",", ".")
     try:
@@ -129,7 +150,15 @@ def parse_amount(text: str) -> float:
     return value
 
 
-def parse_hours(text: str) -> float:
+def parse_budget(text: str | float) -> float:
+    """A monthly budget: an amount of at least 0.01."""
+    value = parse_amount(text)
+    if value < MIN_BUDGET:
+        raise ValueError(f"The monthly budget must be at least {MIN_BUDGET}.")
+    return value
+
+
+def parse_hours(text: str | float) -> float:
     """A window length in hours, 1 to 744."""
     try:
         value = float(str(text).strip())
@@ -140,12 +169,18 @@ def parse_hours(text: str) -> float:
     return value
 
 
-def parse_calls(text: str) -> int:
-    """A positive number of API calls; 100000, 100_000 and 100,000 are accepted."""
+def parse_calls(text: str | float) -> int:
+    """A positive whole number of API calls: 100000, 100_000, 100,000 or 100000.0.
+
+    `100.000` is refused, like in parse_amount: a hundred, or a hundred thousand?
+    """
     raw = re.sub(r"[\s_,']", "", str(text))
-    if not raw.isdigit() or int(raw) <= 0:
+    if re.fullmatch(r"\d+\.0{3}", raw):
+        raise ValueError(f"Ambiguous number of calls: {text!r}. Type 100000, without a dot.")
+    whole = re.fullmatch(r"(\d+)(?:\.0+)?", raw)
+    if not whole or int(whole[1]) <= 0:
         raise ValueError(f"Must be a whole number of calls greater than 0, not {text!r}.")
-    return int(raw)
+    return int(whole[1])
 
 
 def parse_emails(text: str) -> list[str]:
@@ -221,15 +256,28 @@ def validator(parse: Callable[[str], Any]) -> Callable[[str], bool | str]:
     return validate
 
 
-def prefill_from(existing: dict[str, Any]) -> dict[str, Any]:
-    """The valid answers found in an existing tfvars (invalid ones are dropped)."""
+def prefill_from(existing: dict[str, Any]) -> tuple[dict[str, Any], dict[str, str]]:
+    """(valid answers found in an existing tfvars, invalid ones: variable -> what is wrong).
+
+    null is "not set". An invalid value is never dropped silently: written back without
+    it, the file would lose a guard. install() stops, or warns and asks again.
+    """
+
+    def project(value: Any) -> str:
+        if not gcp.valid_project_id(str(value)):
+            raise ValueError("Not a valid project id.")
+        return str(value)
+
+    def emails(value: Any) -> list[str]:
+        if not isinstance(value, list):
+            raise ValueError("Must be a list of e-mail addresses.")
+        return parse_emails(",".join(map(str, value)))
+
     checks: dict[str, Callable[[Any], Any]] = {
-        "project_id": lambda v: v if gcp.valid_project_id(str(v)) else None,
-        "monthly_budget": parse_amount,
+        "project_id": project,
+        "monthly_budget": parse_budget,
         "action": parse_action,
-        "alert_emails": lambda v: (
-            parse_emails(",".join(map(str, v))) if isinstance(v, list) else None
-        ),
+        "alert_emails": emails,
         "region": parse_region,
         "anti_burst_rolling_limit": parse_amount,
         "anti_burst_rolling_hours": parse_hours,
@@ -240,18 +288,18 @@ def prefill_from(existing: dict[str, Any]) -> dict[str, Any]:
         "notification_channels": parse_channel_map,
     }
     found: dict[str, Any] = {}
+    invalid: dict[str, str] = {}
     for key, check in checks.items():
-        if existing.get(key) is None or isinstance(existing[key], bool):
+        value = existing.get(key)
+        if value is None:
             continue
         try:
-            value = check(existing[key])
-        except ValueError:
-            continue
-        if value is not None:
-            found[key] = value
-    if isinstance(existing.get("ai_review_enabled"), bool):
-        found["ai_review_enabled"] = existing["ai_review_enabled"]
-    return found
+            if isinstance(value, bool):
+                raise TypeError("Must not be true or false.")
+            found[key] = check(value)
+        except (TypeError, ValueError) as exc:
+            invalid[key] = f"{key} = {hcl(value)}: {exc}"
+    return found, invalid
 
 
 # --- Settings -------------------------------------------------------------------------
@@ -270,12 +318,10 @@ class Settings:
     api_calls_window_hours: float = 1
     api_calls_action: str = "ALERT"
     unpriced_action: str = "ALERT"
-    ai_review: bool = False
     # kind (all, kill_switch, alerts, silence) -> channel names. The installer asks for
     # "all" only; the other kinds are kept as they were in the previous file.
     notification_channels: dict[str, list[str]] = field(default_factory=dict)
-    # Not asked (billing_account, anti_burst_enabled, variables added by hand):
-    # written back as they were.
+    # Not asked (NOT_ASKED, and variables added by hand): written back as they were.
     kept: dict[str, Any] = field(default_factory=dict)
 
 
@@ -299,7 +345,6 @@ def tfvars_values(settings: Settings) -> dict[str, Any]:
         values["api_calls_window_hours"] = settings.api_calls_window_hours
         values["api_calls_action"] = settings.api_calls_action
     values["unpriced_action"] = settings.unpriced_action
-    values["ai_review_enabled"] = settings.ai_review
     # A guard that is on is written whole, even when its window keeps the default.
     shown = {*REQUIRED, *(k for k in values if k.startswith(("anti_burst_rolling", "api_calls")))}
     ordered = {
@@ -312,7 +357,11 @@ def tfvars_values(settings: Settings) -> dict[str, Any]:
 
 def kept_from(existing: dict[str, Any], project: str) -> dict[str, Any]:
     """Variables of the previous file that the installer does not ask about."""
-    kept = {k: v for k, v in existing.items() if k not in VARIABLES or k in NOT_ASKED}
+    kept = {
+        k: v
+        for k, v in existing.items()
+        if (k not in VARIABLES or k in NOT_ASKED) and k not in REMOVED
+    }
     if existing.get("project_id") != project:
         kept.pop("billing_account", None)  # it was the other project's
     return kept
@@ -571,6 +620,9 @@ class Env:
 class Installer:
     def __init__(self, args: argparse.Namespace, env: Env) -> None:
         self.args, self.env = args, env
+        # Whether the advanced questions are asked: gather() sets it from the answer to
+        # "Adjust advanced settings?". Their flags work either way.
+        self.ask_advanced = env.interactive
         # Channel name -> "Display name (type)", for the summary (when they could be listed).
         self.channel_labels: dict[str, str] = {}
 
@@ -715,9 +767,16 @@ class Installer:
         return default
 
     def ask_text(self, message: str, default: Any, parse: Callable[[str], Any]) -> Any:
-        """A text question whose answer `parse` validates and converts."""
-        shown = fmt_number(default) if isinstance(default, int | float) else default or ""
-        return parse(self.env.prompter.text(message, str(shown), validator(parse)))
+        """A text question whose answer `parse` validates and converts.
+
+        A number suggested and left as it is, is returned as it is: 1.125 from
+        terraform.tfvars is not the ambiguous text "1.125".
+        """
+        if not isinstance(default, int | float):
+            return parse(self.env.prompter.text(message, default or "", validator(parse)))
+        shown, check = fmt_number(default), validator(parse)
+        answer = self.env.prompter.text(message, shown, lambda v: v.strip() == shown or check(v))
+        return default if answer.strip() == shown else parse(answer)
 
     def gather(
         self,
@@ -728,7 +787,13 @@ class Installer:
         account: str,
         *,
         session: Session,
+        reask_advanced: bool = False,
     ) -> Settings:
+        """The 5 essential questions, then the advanced ones if wanted.
+
+        reask_advanced: the previous file has an invalid advanced setting, so the
+        advanced questions are asked without asking whether to.
+        """
         args, prompter = self.args, self.env.prompter
         missing: list[str] = []
         currency = billing.currency or "billing currency"
@@ -738,7 +803,7 @@ class Installer:
             "--budget",
             prefill.get("monthly_budget"),
             lambda: self.ask_text(
-                f"Monthly budget ({currency}):", prefill.get("monthly_budget"), parse_amount
+                f"Monthly budget ({currency}):", prefill.get("monthly_budget"), parse_budget
             ),
             missing,
         )
@@ -778,11 +843,16 @@ class Installer:
                 f" or pass {', '.join(missing)}."
             )
 
+        if self.env.interactive and not reask_advanced and self.advanced_left(action):
+            self.ask_advanced = prompter.confirm(
+                "Adjust advanced settings? (rolling window, API call guard, unpriced usage,"
+                " Slack or other channels)",
+                False,
+            )
         rolling_limit, rolling_hours = self.ask_rolling(prefill, budget, currency)
         calls_limit, calls_hours, calls_action = self.ask_api_calls(prefill, action)
         unpriced_action = self.ask_unpriced(prefill, action)
         channels = self.ask_channels(prefill, session, project)
-        ai_review = self.ask_ai_review(prefill)
         return Settings(
             project_id=project,
             monthly_budget=budget,
@@ -795,9 +865,23 @@ class Installer:
             api_calls_window_hours=calls_hours,
             api_calls_action=calls_action,
             unpriced_action=unpriced_action,
-            ai_review=ai_review,
             notification_channels=channels,
             kept=kept,
+        )
+
+    def advanced_left(self, action: str) -> bool:
+        """Whether a flag-less advanced question remains (else nothing to open)."""
+        args = self.args
+        return (
+            args.rolling_limit is None
+            or (args.rolling_limit != OFF and args.rolling_hours is None)
+            or args.api_calls_limit is None
+            or (
+                args.api_calls_limit != OFF
+                and (args.api_calls_window_hours is None or args.api_calls_action is None)
+            )
+            or (args.unpriced_action is None and action != "NONE")
+            or args.notification_channel is None
         )
 
     def ask_action(self, project: str, default: str) -> str:
@@ -845,7 +929,7 @@ class Installer:
         hours: float = prefill.get("anti_burst_rolling_hours", DEFAULTS["anti_burst_rolling_hours"])
         if args.rolling_limit is not None:
             limit = None if args.rolling_limit == OFF else args.rolling_limit
-        elif self.env.interactive:
+        elif self.ask_advanced:
             console.print(
                 "\n[bold]Rolling window[/] (optional): the monthly budget only fires once the"
                 " month's spend reaches it. A rolling cap such as 'no more than 5 in any 24"
@@ -861,7 +945,7 @@ class Installer:
         if limit is not None:
             if args.rolling_hours is not None:
                 hours = args.rolling_hours
-            elif self.env.interactive:
+            elif self.ask_advanced:
                 hours = self.ask_text("Rolling window length (hours):", hours, parse_hours)
         return limit, hours
 
@@ -872,12 +956,13 @@ class Installer:
         kind: str = prefill.get("api_calls_action", DEFAULTS["api_calls_action"])
         if args.api_calls_limit is not None:
             limit = None if args.api_calls_limit == OFF else args.api_calls_limit
-        elif self.env.interactive:
+        elif self.ask_advanced:
             console.print(
-                "\n[bold]API call guard[/] (optional): counts every Google API request made in"
-                " the project, including services Defuse cannot price (Gemini API through AI"
-                " Studio, Maps...). A leaked key or a runaway loop shows up here first."
-                " Defuse's own calls count too: keep the limit well above normal traffic."
+                "\n[bold]API call guard[/] (optional): counts the successful Google API"
+                " requests made in the project, on every service, including the ones Defuse"
+                " cannot price (Gemini API through AI Studio, Maps...). A leaked key or a"
+                " runaway loop shows up here first. Defuse's own calls count too: keep the"
+                " limit well above normal traffic."
             )
             if prompter.confirm("Also cap the number of Google API calls?", limit is not None):
                 limit = self.ask_text(
@@ -889,11 +974,11 @@ class Installer:
             return None, hours, kind
         if args.api_calls_window_hours is not None:
             hours = args.api_calls_window_hours
-        elif self.env.interactive:
+        elif self.ask_advanced:
             hours = self.ask_text("API call window length (hours):", hours, parse_hours)
         if args.api_calls_action is not None:
             kind = args.api_calls_action
-        elif self.env.interactive:
+        elif self.ask_advanced:
             choices = dict(GUARD_ACTIONS)
             choices["KILL"] = f"run the kill switch action ({action})"
             kind = prompter.select("When the API call limit is reached:", choices, kind)
@@ -903,17 +988,18 @@ class Installer:
         current: str = prefill.get("unpriced_action", DEFAULTS["unpriced_action"])
         if self.args.unpriced_action is not None:
             return str(self.args.unpriced_action)
-        if not self.env.interactive or action == "NONE":
+        if not self.ask_advanced or action == "NONE":
             return current  # with NONE, KILL only alerts too: nothing to choose
         console.print(
             "\n[bold]Usage Defuse cannot price[/]: a watched service is used, but no price in"
-            " the catalog matches (a model or SKU Defuse does not know yet). It is left out of"
-            " the estimate. KILL is the safe choice for a sandbox, but it also cuts legitimate"
-            " usage that is simply not priced yet."
+            " the catalog matches, for example a model on Vertex AI that is not Gemini (Claude,"
+            " Llama...). It is left out of the estimate. ALERT keeps running: that spend is"
+            " only caught by the monthly budget, hours late. KILL acts at once, but also cuts"
+            " legitimate usage that is simply not priced."
         )
         choices = {
             "ALERT": "e-mail once a month, keep running",
-            "KILL": f"run the kill switch action ({action})",
+            "KILL": f"run the kill switch action ({action}), even on legitimate usage",
         }
         return self.env.prompter.select("When Defuse sees usage it cannot price:", choices, current)
 
@@ -926,7 +1012,7 @@ class Installer:
         if self.args.notification_channel is not None:
             flag = self.args.notification_channel
             current = [] if flag == OFF else [flag]
-        elif self.env.interactive:
+        elif self.ask_advanced:
             current = self.pick_channel(session, project, current)
         return {"all": current, **channels} if current else channels
 
@@ -996,19 +1082,6 @@ class Installer:
             )
         )
         return [name]
-
-    def ask_ai_review(self, prefill: dict[str, Any]) -> bool:
-        current: bool = prefill.get("ai_review_enabled", DEFAULTS["ai_review_enabled"])
-        if self.args.ai_review is not None:
-            return bool(self.args.ai_review == "on")
-        if not self.env.interactive:
-            return current
-        console.print(
-            "\n[bold]Gemini review[/] (optional): once a day, Gemini on Vertex AI (in this"
-            " project) reads the last 8 days of usage and e-mails you if something looks wrong,"
-            " even below the limits. Advice only: it never cuts billing. About a cent a day."
-        )
-        return self.env.prompter.confirm("Enable the daily Gemini review?", current)
 
     # Write and deploy --------------------------------------------------------------
 
@@ -1091,9 +1164,13 @@ def summary(settings: Settings, billing: Billing, labels: dict[str, str] | None 
             "Unpriced usage",
             f"{settings.unpriced_action} ({GUARD_ACTIONS[settings.unpriced_action]})",
         ),
-        ("Gemini review", "daily" if settings.ai_review else "[dim]off[/]"),
-        ("Cost of Defuse", "usually nothing, or a few cents a month"),
     ]
+    # Settings the installer does not ask about, when the file sets them: shown, so that
+    # it is clear they are kept.
+    asked = {v for v in VARIABLES if v not in NOT_ASKED}
+    if kept := [f"{k} = {hcl(v)}" for k, v in tfvars_values(settings).items() if k not in asked]:
+        rows.append(("Kept from the file", escape(", ".join(kept))))
+    rows.append(("Cost of Defuse", "usually nothing, or a few cents a month"))
     table = Table.grid(padding=(0, 2))
     table.add_column(style="dim")
     table.add_column()
@@ -1106,8 +1183,9 @@ def banner() -> None:
     console.print(
         Panel(
             "[bold]Defuse[/] - a kill switch for Google Cloud projects\n"
-            "[dim]Checks your login, enables 2 APIs, asks a few questions, writes"
-            " deploy/terraform.tfvars and deploys with OpenTofu. Ctrl-C quits at any time.[/]",
+            "[dim]Checks your login, enables 2 APIs, asks 5 questions (more if you want to"
+            " adjust the advanced settings), writes deploy/terraform.tfvars and deploys with"
+            " OpenTofu. Ctrl-C quits at any time.[/]",
             border_style="yellow",
         )
     )
@@ -1129,7 +1207,25 @@ def read_existing(path: Path) -> dict[str, Any]:
 def install(args: argparse.Namespace, env: Env) -> int:
     banner()
     existing = read_existing(env.tfvars)
-    prefill = prefill_from(existing)
+    prefill, invalid = prefill_from(existing)
+    if invalid:
+        problems = "\n".join(f"  {escape(problem)}" for problem in invalid.values())
+        if not env.interactive:
+            # Going on would write the file back without these settings, then deploy.
+            raise InstallError(
+                f"deploy/{env.tfvars.name} has settings the installer cannot use:\n{problems}\n"
+                "Fix them in the file, or run [bold]mise run install[/] in a terminal to be"
+                " asked again."
+            )
+        console.print(
+            f"[yellow]deploy/{env.tfvars.name} has settings the installer cannot use, you"
+            f" will be asked again:[/]\n{problems}"
+        )
+    if removed := [name for name in REMOVED if name in existing]:
+        console.print(
+            f"[yellow]No longer a setting, removed from deploy/{env.tfvars.name}:"
+            f" {', '.join(removed)} (the Gemini review is gone).[/]"
+        )
     if not env.interactive and (missing := missing_flags(args, prefill)):
         raise InstallError(
             "No terminal: run [bold]mise run install[/] in a terminal, or pass the answers as"
@@ -1149,7 +1245,15 @@ def install(args: argparse.Namespace, env: Env) -> int:
 
     console.rule("Settings", align="left")
     kept = kept_from(existing, project)
-    settings = installer.gather(project, prefill, kept, billing, account, session=session)
+    settings = installer.gather(
+        project,
+        prefill,
+        kept,
+        billing,
+        account,
+        session=session,
+        reask_advanced=any(name not in ESSENTIAL for name in invalid),
+    )
     console.print(summary(settings, billing, installer.channel_labels))
     installer.write(render_tfvars(tfvars_values(settings), billing.currency))
     if args.no_apply:
@@ -1185,7 +1289,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     )
     add = parser.add_argument
     add("--project", type=flag(lambda v: v if gcp.valid_project_id(v) else _bad("project id", v)))
-    add("--budget", type=flag(parse_amount), help="monthly budget, in the billing currency")
+    add("--budget", type=flag(parse_budget), help="monthly budget, in the billing currency")
     add("--action", type=flag(parse_action), help="DISABLE_BILLING (default), SHUTDOWN or NONE")
     add("--emails", type=flag(parse_emails), help="1 to 5 alert addresses, comma-separated")
     add("--region", type=flag(parse_region), help="default us-central1")
@@ -1200,7 +1304,6 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         type=flag(parse_channel, can_be_off=True),
         help="projects/P/notificationChannels/ID getting every alert, or off (e-mail only)",
     )
-    add("--ai-review", choices=["on", "off"], help="daily review by Gemini (default off)")
     add("--yes", "-y", action="store_true", help="skip confirmations (and OpenTofu's)")
     add("--no-apply", action="store_true", help="only write deploy/terraform.tfvars")
     return parser.parse_args(argv)

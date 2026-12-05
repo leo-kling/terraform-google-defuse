@@ -2,14 +2,17 @@
 
 Each run:
 1. Load the resolved SKU prices (catalog.py: cached in Firestore, refreshed
-   from the Cloud Billing Catalog every `catalog_refresh_hours`).
+   from the Cloud Billing Catalog every 6 hours).
 2. For each enabled window (billing month to date, last N hours), read the
    usage of every family from Cloud Monitoring and price each usage series
    with its most expensive matching SKU.
 3. Trigger the kill switch as soon as one window's estimate reaches its limit.
 
-The API call guard runs first when enabled: it counts every Google API request
-made in the project over the last N hours (priced or not, from any caller) and
+Below the limit, it also e-mails once a month when the month's pace would reach
+the monthly limit before the month ends (the trend).
+
+The API call guard runs first when enabled: it counts every successful Google
+API request made in the project over the last N hours (priced or not, from any caller) and
 alerts, or triggers the kill switch, above a limit. It catches what the cost
 estimate cannot see: a leaked API key on an unwatched API, a runaway loop.
 
@@ -28,10 +31,12 @@ from defuse.families import FAMILIES, Family
 from defuse.health import Health
 from defuse.kill_switch import KillSwitch
 from defuse.state import Catalog, State
-from defuse.usage import UsageReader, billing_day, billing_month_start
+from defuse.usage import BILLING_TZ, UsageReader, billing_day, billing_month_start
 
-# Cloud Monitoring keeps usage metrics for 6 weeks.
-MAX_ROLLING_HOURS = 31 * 24
+# 31 days, the longest billing month (Cloud Monitoring keeps these metrics 6 weeks).
+MAX_WINDOW_HOURS = 31 * 24
+# The trend needs a few days of the month: one busy hour on the 1st is not a pace.
+TREND_AFTER = timedelta(days=3)
 
 
 def money(amount: float) -> str:
@@ -72,7 +77,6 @@ class AntiBurst:
         self.families = families
         self.catalog = CatalogCache(
             currency=settings.currency,
-            refresh_hours=settings.catalog_refresh_hours,
             state=state,
             fetch_skus=fetch_skus,
             families=families,
@@ -101,15 +105,19 @@ class AntiBurst:
         unpriced: dict[str, dict[str, Any]] = {}
         for window in windows:
             total, lines = self._estimate(catalog, window, now, unpriced)
-            report["windows"].append(self._window_report(window, total, lines))
+            entry = self._window_report(window, total, lines)
+            report["windows"].append(entry)
             if total >= window.limit:
                 report["exceeded"] = True
                 self._exceeded(window, total, now)
                 if self.settings.action is not Action.NONE:
                     return report  # billing is cut: nothing else matters
+            elif window.name == "monthly":
+                entry["limit_reached_on"] = self._trend(window, total, now)
+            self._fallbacks(lines, now)
         if unpriced:
             report["unpriced"] = items = list(unpriced.values())
-            report["exceeded"] |= self._unpriced(items, now)
+            report["exceeded"] |= self._unpriced(items, catalog, now)
         self.health.canary(now)
         return report
 
@@ -117,6 +125,8 @@ class AntiBurst:
         s = self.settings
         # Checked here, not in Settings: a bad anti-burst setting must never
         # stop the budget kill switch, which reads the same configuration.
+        if s.invalid:
+            raise ValueError("invalid anti-burst settings: " + "; ".join(s.invalid))
         if (
             s.anti_burst_monthly_limit is None
             and s.anti_burst_rolling_limit is None
@@ -127,8 +137,8 @@ class AntiBurst:
             ("rolling window", s.anti_burst_rolling_hours),
             ("API call window", s.api_calls_window_hours),
         ):
-            if not 1 <= hours <= MAX_ROLLING_HOURS:
-                raise ValueError(f"anti-burst {name} must be 1 to {MAX_ROLLING_HOURS} hours")
+            if not 1 <= hours <= MAX_WINDOW_HOURS:
+                raise ValueError(f"the {name} must be 1 to {MAX_WINDOW_HOURS} hours")
         windows = []
         if (monthly := s.anti_burst_monthly_limit) is not None:
             start = billing_month_start(now)
@@ -256,16 +266,17 @@ class AntiBurst:
                     }
                     continue
                 total += cost
-                lines.append(
-                    {
-                        "family": family.name,
-                        "labels": series.labels,
-                        "usage": series.total,
-                        "cost": round(cost, 4),
-                        "sku": sku.sku_id,
-                        "sku_description": sku.description,
-                    }
-                )
+                line = {
+                    "family": family.name,
+                    "labels": series.labels,
+                    "usage": series.total,
+                    "cost": round(cost, 4),
+                    "sku": sku.sku_id,
+                    "sku_description": sku.description,
+                }
+                if not family.recognised(series.labels, catalog.get(family.name, [])):
+                    line["fallback"] = True  # no SKU of its own: the family's priciest
+                lines.append(line)
         if self.families and failed == len(self.families):
             # An estimate of 0 would look healthy: fail the run instead.
             raise RuntimeError("cannot read usage for any watched service")
@@ -284,11 +295,51 @@ class AntiBurst:
             return
         self.kill_switch.trigger(reason)
 
-    def _unpriced(self, items: list[dict[str, Any]], now: datetime) -> bool:
+    def _trend(self, window: Window, total: float, now: datetime) -> str | None:
+        """The day the monthly limit is reached at this month's pace, if before the
+        month ends. E-mailed once a month: advice, nothing is cut."""
+        elapsed = now - window.start
+        if total <= 0 or elapsed < TREND_AFTER:
+            return None
+        month = billing_month_start(window.start + timedelta(days=32)) - window.start
+        needed = elapsed.total_seconds() * window.limit / total  # seconds to the limit
+        if needed >= month.total_seconds():
+            return None
+        reached = window.start + timedelta(seconds=needed)
+        day = f"{reached.astimezone(BILLING_TZ):%Y-%m-%d}"
+        if self.state.alert_once("trend", now, window.period):
+            cur = self.settings.currency
+            log.alert(
+                f"At this month's pace, {self.settings.project_id} reaches its anti-burst limit"
+                f" around {day}: estimate {money(total)} / {money(window.limit)} {cur} so far."
+                " Nothing was cut.",
+                limit_reached_on=day,
+            )
+        return day
+
+    def _fallbacks(self, lines: list[dict[str, Any]], now: datetime) -> None:
+        """Usage priced with a fallback SKU: counted, but its real price is unknown."""
+        month = f"{billing_month_start(now):%Y-%m}"
+        for line in lines:
+            if line.get("fallback") and self.state.alert_once(
+                f"fallback:{line['family']}:{_labels_key(line['labels'])}", now, month
+            ):
+                log.alert(
+                    f"Defuse has no price for {line['family']} {line['labels']}: counted at the"
+                    f" most expensive one it knows ({line['sku_description']}). If the real price"
+                    " is higher, the estimate is too low: check it, and update Defuse.",
+                    **line,
+                )
+
+    def _unpriced(self, items: list[dict[str, Any]], catalog: Catalog, now: datetime) -> bool:
         """Usage Defuse cannot price. Returns True if it ran the kill switch."""
         s = self.settings
-        what = "; ".join(f"{i['family']} {i['labels']} ({i['usage']:g})" for i in items)
-        if s.unpriced_action is GuardAction.KILL and s.action is not Action.NONE:
+        # A family with no SKU at all is Defuse's fault (its rule no longer matches
+        # the catalog, already e-mailed as an error), not suspicious usage: never
+        # cut billing for it. Defuse's own Firestore reads would be enough.
+        suspicious = [i for i in items if catalog.get(i["family"])]
+        if suspicious and s.unpriced_action is GuardAction.KILL and s.action is not Action.NONE:
+            what = "; ".join(f"{i['family']} {i['labels']} ({i['usage']:g})" for i in suspicious)
             self.kill_switch.trigger(f"usage Defuse cannot price (unpriced_action KILL): {what}")
             return True
         month = f"{billing_month_start(now):%Y-%m}"

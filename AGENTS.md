@@ -7,7 +7,7 @@ Instructions for AI coding agents working in this repository. Humans: [README.md
 Defuse is a kill switch for one Google Cloud project. When spend reaches a budget, it unlinks the billing account (`DISABLE_BILLING`), unlinks billing and deletes the project (`SHUTDOWN`), or only alerts (`NONE`). Two Cloud Run functions, deployed by an OpenTofu module:
 
 - `kill_switch` reacts to budget notifications (Pub/Sub). Exact, but hours late.
-- `anti_burst` runs every 5 minutes: it estimates spend from Cloud Monitoring usage times Cloud Billing Catalog prices, and counts Google API calls (the API call guard). Fast, but an upper bound on a few services only.
+- `anti_burst` runs every 5 minutes: it estimates spend from Cloud Monitoring usage times Cloud Billing Catalog prices, and counts successful Google API calls (the API call guard). Fast, but an upper bound on a few services only.
 
 ## Safety rules (read first)
 
@@ -29,8 +29,7 @@ Never edit, commit or print `deploy/terraform.tfvars` (project id, e-mails) or `
   gcloud logging read 'jsonPayload.app="defuse"' --project PROJECT --freshness 1h --limit 20 \
     --format 'value(timestamp, severity, jsonPayload.message)'
   ```
-- **What happened?** Alerts (what was e-mailed) have `jsonPayload.defuse_alert=true`. The kill switch logs `Kill switch triggered (...)` with the reason. Estimates are logged as `Anti-burst estimate (...)`, API calls as `API calls (...)`, with the per-SKU or per-API breakdown in `jsonPayload`.
-- **Gemini review** (if `ai_review_enabled`): logged daily as `Gemini review...`, with its findings in `jsonPayload.findings`. It is advice: Gemini never acts.
+- **What happened?** Alerts (what was e-mailed) have `jsonPayload.defuse_alert=true`; several alerts of one run are one line, detailed in `jsonPayload.alerts`. Errors (`severity>=ERROR`) are e-mailed too, at most once an hour. The kill switch logs `Kill switch triggered (...)` with the reason. Estimates are logged as `Anti-burst estimate (...)`, API calls as `API calls (...)`, with the per-SKU or per-API breakdown in `jsonPayload`.
 - **Price history:** Firestore database `defuse`, collection `sku_changes`.
 - **The kill switch fired:** follow [After the kill switch fired](README.md#after-the-kill-switch-fired) in order. Find the cause before suggesting to relink billing.
 - **Limits:** see [Limits](README.md#limits) before claiming Defuse covers something.
@@ -45,7 +44,7 @@ Never edit, commit or print `deploy/terraform.tfvars` (project id, e-mails) or `
   - Every kill action is idempotent, and errors are raised, not swallowed, so Pub/Sub retries.
   - A bad anti-burst setting must never stop the budget kill switch: it reads the same configuration.
   - Least privilege: the runtime service account gets only the roles the code needs.
-  - AI (the Gemini review) may advise, never decide: no kill, and no limit, may depend on a model's answer.
+  - No AI at runtime: no kill, no limit and no alert may depend on a model's answer. Defuse must never be able to spend (no role on a paid API).
 - To watch a new service, add a `Family` (see [CONTRIBUTING.md](CONTRIBUTING.md#watching-a-new-service)).
 - Every user-facing change updates [CHANGELOG.md](CHANGELOG.md) (the unreleased section at the top) and the README if it changes how Defuse is used.
 - Google trademark rules: the product name is "Defuse". Never put "Google" or "GCP" in a name, except where the registries require it (repository `terraform-google-defuse`, module `leo-kling/defuse/google`). "Google Cloud" only in descriptive text.

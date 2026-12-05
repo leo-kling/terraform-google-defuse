@@ -72,23 +72,25 @@ run "defaults" {
     error_message = "The anti-burst job must run every 5 minutes by default."
   }
 
+  # Defuse must never be able to spend: no Vertex AI API, no role on it.
   assert {
-    condition     = length(google_cloud_scheduler_job.ai_review) == 0 && length(google_project_iam_member.runtime_ai_user) == 0
-    error_message = "The Gemini review is off by default: no review job, no aiplatform.user role."
+    condition     = !contains(keys(google_project_service.this), "aiplatform.googleapis.com")
+    error_message = "Defuse must not enable the Vertex AI API."
   }
 
   assert {
-    condition     = !contains(keys(google_project_service.this), "aiplatform.googleapis.com")
-    error_message = "The Vertex AI API must not be enabled when the Gemini review is off."
+    condition     = length(google_project_iam_member.runtime_monitoring_viewer) == 1
+    error_message = "The anti-burst needs roles/monitoring.viewer to read usage."
   }
 
   assert {
     condition     = keys(google_monitoring_alert_policy.defuse) == ["alerts", "errors", "kill_switch"]
-    error_message = "Two log-based alert policies are expected: kill_switch and alerts."
+    error_message = "Three log-based alert policies are expected: kill_switch, alerts and errors."
   }
 
-  # Log-match policies are rate limited per policy: a repeating error must not
-  # hold back an alert, and scheduler failures (the function never ran) count.
+  # Cloud Monitoring limits each log-based policy (20 notifications a day): a
+  # repeating error must not use up the alerts' share, and scheduler failures
+  # (the function never ran) count as errors.
   assert {
     condition = (
       google_monitoring_alert_policy.defuse["alerts"].alert_strategy[0].notification_rate_limit[0].period == "300s"
@@ -187,11 +189,6 @@ run "default_environment" {
   assert {
     condition     = google_cloudfunctions2_function.kill_switch.service_config[0].environment_variables["DEFUSE_UNPRICED_ACTION"] == "ALERT"
     error_message = "DEFUSE_UNPRICED_ACTION must default to ALERT."
-  }
-
-  assert {
-    condition     = google_cloudfunctions2_function.kill_switch.service_config[0].environment_variables["DEFUSE_AI_REVIEW"] == "off"
-    error_message = "DEFUSE_AI_REVIEW must be \"off\" by default."
   }
 
   assert {

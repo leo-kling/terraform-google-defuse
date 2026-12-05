@@ -4,11 +4,12 @@ locals {
     "resource.labels.service_name=(\"${local.kill_switch_name}\" OR \"${local.anti_burst_name}\")",
   ])
 
-  # Three policies, because log-match alerts are rate limited per policy: a
-  # routine error must never swallow the e-mail saying the kill switch acted,
-  # and an error repeating every run must not delay a real alert by an hour.
-  # One run's alerts arrive as one log line (log.batched_alerts), so the rate
-  # limit never hides one alert behind another of the same run.
+  # Three policies, because Cloud Monitoring limits each log-based policy: 2
+  # new alerts a minute, 20 notifications a day, and one notification per
+  # `period` for the same message. A routine error must never use up what the
+  # e-mail saying the kill switch acted needs. One run's alerts arrive as one
+  # log line (log.batched_alerts), so a run never opens more than one.
+  # https://cloud.google.com/monitoring/quotas#log-based-alerting
   alert_policies = {
     kill_switch = {
       name     = "Defuse kill switch"
@@ -33,11 +34,11 @@ locals {
       period   = "3600s"
       channels = "alerts"
       subject  = "[Defuse] Error on ${var.project_id}: $${log.extracted_label.message}"
-      # Function errors, plus scheduler failures: if a function rejects or
-      # fails the call, only the scheduler logs it.
+      # Function errors, plus scheduler failures: if the function rejects the
+      # call or never starts, only the scheduler logs it.
       filter = join(" OR ", [
         "(${local.functions_logs} AND severity>=ERROR AND NOT jsonPayload.defuse_alert=true)",
-        "(resource.type=\"cloud_scheduler_job\" AND resource.labels.job_id=(\"${local.anti_burst_name}\" OR \"defuse-ai-review\") AND severity>=ERROR)",
+        "(resource.type=\"cloud_scheduler_job\" AND resource.labels.job_id=\"${local.anti_burst_name}\" AND severity>=ERROR)",
       ])
     }
   }
@@ -69,7 +70,7 @@ resource "google_monitoring_notification_channel" "email" {
   depends_on = [google_project_service.this]
 }
 
-# Defuse reports through structured logs; this policy turns them into e-mails.
+# Defuse reports through structured logs; these policies turn them into e-mails.
 resource "google_monitoring_alert_policy" "defuse" {
   for_each = local.alert_policies
 
@@ -87,7 +88,8 @@ resource "google_monitoring_alert_policy" "defuse" {
       filter = each.value.filter
       label_extractors = {
         function = "EXTRACT(resource.labels.service_name)"
-        # What Defuse saw and did, in the e-mail itself.
+        # What Defuse saw and did, in the e-mail itself. Each distinct message
+        # is its own alert: `period` only spaces out repeats of the same one.
         message = "EXTRACT(jsonPayload.message)"
       }
     }

@@ -59,6 +59,17 @@ run "zero_budget_rejected" {
   expect_failures = [var.monthly_budget]
 }
 
+# Below a cent, the budget rounds to zero and its notifications are ignored.
+run "sub_cent_budget_rejected" {
+  command = plan
+
+  variables {
+    monthly_budget = 0.004
+  }
+
+  expect_failures = [var.monthly_budget]
+}
+
 run "region_zone_rejected" {
   command = plan
 
@@ -179,7 +190,6 @@ run "unpriced_action_rejected" {
   expect_failures = [var.unpriced_action]
 }
 
-# Alerts are WARNING lines: a higher level would silence every e-mail.
 # The bounds themselves are accepted. Variable validation runs before the
 # deferred lookups, so a plain plan is enough.
 run "bounds_accepted" {

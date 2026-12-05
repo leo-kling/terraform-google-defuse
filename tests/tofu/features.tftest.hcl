@@ -61,6 +61,11 @@ run "anti_burst_disabled" {
   }
 
   assert {
+    condition     = length(google_project_iam_member.runtime_monitoring_viewer) == 0
+    error_message = "Without the anti-burst, nothing reads Cloud Monitoring: no monitoring.viewer role."
+  }
+
+  assert {
     condition     = keys(google_monitoring_alert_policy.silence) == ["kill_switch"]
     error_message = "Without the anti-burst, only the kill switch silence policy may exist (an anti-burst one would always fire)."
   }
@@ -95,57 +100,6 @@ run "anti_burst_disabled_with_nothing_to_watch" {
     condition     = google_cloudfunctions2_function.kill_switch.name == "defuse-kill-switch"
     error_message = "With anti_burst_enabled = false, empty anti-burst windows must not block the kill switch."
   }
-}
-
-run "ai_review_enabled" {
-  command = plan
-
-  variables {
-    ai_review_enabled = true
-  }
-
-  assert {
-    condition     = contains(keys(google_project_service.this), "aiplatform.googleapis.com")
-    error_message = "The Gemini review needs the Vertex AI API (aiplatform.googleapis.com)."
-  }
-
-  assert {
-    condition     = length(google_cloud_scheduler_job.ai_review) == 1
-    error_message = "The Gemini review needs its daily scheduler job."
-  }
-
-  assert {
-    condition     = google_cloud_scheduler_job.ai_review[0].schedule == "2 7 * * *"
-    error_message = "The review job must default to 07:02 UTC (off the anti-burst 5-minute ticks)."
-  }
-
-  assert {
-    condition     = jsondecode(base64decode(google_cloud_scheduler_job.ai_review[0].http_target[0].body)) == { task = "review" }
-    error_message = "The review job must call the anti-burst function with {\"task\": \"review\"}."
-  }
-
-  assert {
-    condition     = length(google_project_iam_member.runtime_ai_user) == 1 && google_project_iam_member.runtime_ai_user[0].role == "roles/aiplatform.user"
-    error_message = "The Gemini review needs roles/aiplatform.user on the runtime service account."
-  }
-
-  assert {
-    condition     = google_cloudfunctions2_function.anti_burst[0].service_config[0].environment_variables["DEFUSE_AI_REVIEW"] == "on"
-    error_message = "DEFUSE_AI_REVIEW must be \"on\" when ai_review_enabled = true."
-  }
-}
-
-# The review runs in the anti-burst function: without it, it would silently
-# never run.
-run "ai_review_needs_anti_burst" {
-  command = plan
-
-  variables {
-    ai_review_enabled  = true
-    anti_burst_enabled = false
-  }
-
-  expect_failures = [var.ai_review_enabled]
 }
 
 run "action_shutdown" {

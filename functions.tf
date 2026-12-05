@@ -62,8 +62,6 @@ locals {
     DEFUSE_API_CALLS_ACTION           = var.api_calls_action
     DEFUSE_UNPRICED_ACTION            = var.unpriced_action
     DEFUSE_UPDATE_CHECK               = var.update_check_enabled ? "on" : "off"
-    DEFUSE_AI_REVIEW                  = local.ai_review ? "on" : "off"
-    DEFUSE_AI_REVIEW_MODEL            = var.ai_review_model
     DEFUSE_FIRESTORE_DATABASE         = google_firestore_database.state.name
     # billingAccounts/A/budgets/B -> B. The kill switch ignores messages from
     # any other budget, so publishing to the topic is not enough to trigger it.
@@ -77,7 +75,7 @@ resource "google_cloudfunctions2_function" "kill_switch" {
   project     = var.project_id
   location    = var.region
   name        = local.kill_switch_name
-  description = "Disables billing or shuts down ${var.project_id} when the budget is reached."
+  description = "Runs the Defuse action (${var.action}) on ${var.project_id} when the budget is reached."
   labels      = local.labels
 
   build_config {
@@ -128,7 +126,7 @@ resource "google_cloud_run_v2_service_iam_member" "kill_switch_invoker" {
 # --- Anti-burst -------------------------------------------------------------
 
 locals {
-  # Called by both scheduler jobs. null when the anti-burst is disabled.
+  # Called by the scheduler job. null when the anti-burst is disabled.
   anti_burst_uri = one(google_cloudfunctions2_function.anti_burst[*].service_config[0].uri)
 }
 
@@ -210,35 +208,6 @@ resource "google_cloud_scheduler_job" "anti_burst" {
   http_target {
     http_method = "POST"
     uri         = local.anti_burst_uri
-
-    oidc_token {
-      service_account_email = google_service_account.runtime.email
-      audience              = local.anti_burst_uri
-    }
-  }
-
-  depends_on = [time_sleep.anti_burst_invoker_propagation]
-}
-
-# Same function, once a day, with {"task": "review"}: the Gemini review.
-resource "google_cloud_scheduler_job" "ai_review" {
-  count = local.ai_review ? 1 : 0
-
-  project     = var.project_id
-  region      = var.region
-  name        = "defuse-ai-review"
-  description = "Triggers the daily Defuse review by Gemini (advice only)."
-  # Daily, off the 5-minute grid: it shares the anti-burst function, which
-  # runs one request at a time.
-  schedule         = "2 7 * * *"
-  time_zone        = "Etc/UTC"
-  attempt_deadline = "320s"
-
-  http_target {
-    http_method = "POST"
-    uri         = local.anti_burst_uri
-    body        = base64encode(jsonencode({ task = "review" }))
-    headers     = { "Content-Type" = "application/json" }
 
     oidc_token {
       service_account_email = google_service_account.runtime.email

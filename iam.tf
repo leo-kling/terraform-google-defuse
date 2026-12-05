@@ -13,8 +13,10 @@ resource "google_service_account" "runtime" {
   depends_on = [google_project_service.this]
 }
 
-# Read usage metrics to estimate month-to-date cost (anti-burst).
+# Read usage metrics to estimate month-to-date cost: the anti-burst only.
 resource "google_project_iam_member" "runtime_monitoring_viewer" {
+  count = var.anti_burst_enabled ? 1 : 0
+
   project = var.project_id
   role    = "roles/monitoring.viewer"
   member  = google_service_account.runtime.member
@@ -76,15 +78,6 @@ resource "google_project_iam_member" "runtime_datastore_user" {
       "resource.name.startsWith(\"projects/${var.project_id}/databases/${var.firestore_database}/\")",
     ])
   }
-}
-
-# Call Gemini on Vertex AI for the optional daily review.
-resource "google_project_iam_member" "runtime_ai_user" {
-  count = local.ai_review ? 1 : 0
-
-  project = var.project_id
-  role    = "roles/aiplatform.user"
-  member  = google_service_account.runtime.member
 }
 
 # Invocation rights are granted per Cloud Run service (in functions.tf), never
@@ -151,7 +144,6 @@ resource "time_sleep" "iam_propagation" {
     google_project_iam_member.runtime_billing_project_manager,
     google_project_iam_member.runtime_browser,
     google_project_iam_member.runtime_project_deleter,
-    google_project_iam_member.runtime_ai_user,
     google_project_iam_member.runtime_datastore_user,
     google_project_iam_member.build_log_writer,
     google_project_iam_member.build_artifact_writer,

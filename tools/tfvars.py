@@ -16,8 +16,8 @@ ACTIONS = {
     "NONE": "alert only: e-mails, never cuts anything",
 }
 
-# deploy/variables.tf, in the order they are written. Values equal to these defaults
-# are left out of the file, so it only says what differs.
+# Every variable of deploy/variables.tf, in the order the installer writes them. Values
+# equal to these defaults are left out of the file, so it only says what differs.
 VARIABLES = (
     "project_id",
     "monthly_budget",
@@ -27,27 +27,30 @@ VARIABLES = (
     "region",
     "billing_account",
     "anti_burst_enabled",
+    "anti_burst_monthly_percent",
     "anti_burst_rolling_limit",
     "anti_burst_rolling_hours",
     "api_calls_limit",
     "api_calls_window_hours",
     "api_calls_action",
     "unpriced_action",
-    "ai_review_enabled",
+    "update_check_enabled",
 )
 REQUIRED = ("project_id", "monthly_budget", "alert_emails")
 DEFAULTS: dict[str, Any] = {
     "action": "DISABLE_BILLING",
+    "notification_channels": {},
     "region": "us-central1",
     "billing_account": None,
     "anti_burst_enabled": True,
+    "anti_burst_monthly_percent": 100,
     "anti_burst_rolling_limit": None,
     "anti_burst_rolling_hours": 24,
     "api_calls_limit": None,
     "api_calls_window_hours": 1,
     "api_calls_action": "ALERT",
     "unpriced_action": "ALERT",
-    "ai_review_enabled": False,
+    "update_check_enabled": True,
 }
 HEADER = """\
 # Defuse settings, written by `mise run install`. Re-run it to change them, or edit
@@ -209,14 +212,19 @@ def comments(values: dict[str, Any], currency: str) -> list[tuple[tuple[str, ...
         (("billing_account",), "Billing account paying for the project."),
         (("anti_burst_enabled",), "Usage-based estimate every 5 minutes (false: budgets only)."),
         (
+            ("anti_burst_monthly_percent",),
+            "Monthly window: act when the estimate for the billing month to date reaches"
+            " this % of monthly_budget (null: off, e.g. rolling window only).",
+        ),
+        (
             ("anti_burst_rolling_limit", "anti_burst_rolling_hours"),
             "Rolling window: also act when the estimated spend over the last"
             " anti_burst_rolling_hours reaches this amount.",
         ),
         (
             ("api_calls_limit", "api_calls_window_hours", "api_calls_action"),
-            "API call guard: Google API requests made in the project over the last"
-            " api_calls_window_hours, every service included (even the ones Defuse cannot"
+            "API call guard: successful Google API requests made in the project over the"
+            " last api_calls_window_hours, every service included (even the ones Defuse cannot"
             " price, like the Gemini API or Maps). ALERT e-mails, KILL runs the action.",
         ),
         (
@@ -225,9 +233,9 @@ def comments(values: dict[str, Any], currency: str) -> list[tuple[tuple[str, ...
             " estimate): ALERT e-mails once a month, KILL runs the action.",
         ),
         (
-            ("ai_review_enabled",),
-            "Daily review by Gemini: e-mails a warning if the last 8 days look wrong."
-            " Advice only, it never cuts billing.",
+            ("update_check_enabled",),
+            "Once a day, read the latest release number on GitHub and e-mail when a newer"
+            " Defuse is out (nothing is sent or installed).",
         ),
     ]
 

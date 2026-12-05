@@ -61,7 +61,7 @@ def check_for_update(
             return None
         location = fetch(LATEST) or ""
     except Exception as err:  # GitHub down, repository renamed, no network...
-        log.debug(f"Update check skipped: {err}")
+        log.info(f"Update check skipped: {err}")
         return None
     latest, running = parse_version(location), parse_version(f"/tag/v{current}")
     if latest is None or running is None or latest <= running:

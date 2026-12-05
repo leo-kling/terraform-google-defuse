@@ -69,7 +69,7 @@ def _check_firestore_value(value: Any, in_array: bool = False) -> None:
 
 
 class FakeResponse:
-    """An HTTP response: what the tools and the Gemini review read of one."""
+    """An HTTP response: what the tools read of one."""
 
     def __init__(self, status_code: int, body: Any = None) -> None:
         self.status_code = status_code

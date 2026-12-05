@@ -57,7 +57,7 @@ MONITORING = "https://monitoring.googleapis.com/v3"
 # OpenTofu enables every other API itself, but needs these two to plan at all:
 # reading the project (google_project_service) and its billing account.
 BOOTSTRAP_APIS = ("cloudresourcemanager.googleapis.com", "cloudbilling.googleapis.com")
-README = "https://github.com/leo-kling/gcp-defuse#after-the-kill-switch-fired"
+README = "https://github.com/leo-kling/terraform-google-defuse#after-the-kill-switch-fired"
 
 ACTIONS = {
     "DISABLE_BILLING": "unlinks the billing account: paid resources stop, data is usually kept",
@@ -582,7 +582,7 @@ FAILURE_HELP = [
     "You need Owner on the project, and Billing Account Administrator (or Costs Manager)"
     " on its billing account, for the budget.",
     "Credentials expired: `mise run login`, then run the installer again.",
-    "More in the README: https://github.com/leo-kling/gcp-defuse#readme",
+    "More in the README: https://github.com/leo-kling/terraform-google-defuse#readme",
 ]
 
 

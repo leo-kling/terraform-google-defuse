@@ -7,7 +7,7 @@ Rows (all independent, so all run at once):
   tests         pytest
   requirements  src/requirements.txt matches uv.lock
   tofu fmt      tofu fmt -check                (--fix: tofu fmt)
-  tofu module   tofu init + validate in tofu/
+  tofu module   tofu init + validate of the module (repository root)
   tofu deploy   tofu init + validate in deploy/
 
 Logs of the last run (gitignored): .logs/check/<row>.log. Without a terminal
@@ -75,9 +75,13 @@ def rows(fix: bool) -> list[Row]:
         Row("requirements", [["bash", "-c", f"{EXPORT} | diff - src/requirements.txt"]]),
         Row(
             "tofu fmt",
-            [["tofu", "fmt", *([] if fix else ["-check"]), "-recursive", "tofu", "deploy"]],
+            # The module's own files, then deploy/ (not -recursive at the root: .venv...).
+            [
+                ["tofu", "fmt", *([] if fix else ["-check"]), "."],
+                ["tofu", "fmt", *([] if fix else ["-check"]), "-recursive", "deploy"],
+            ],
         ),
-        Row("tofu module", tofu("tofu")),
+        Row("tofu module", tofu(".")),
         Row("tofu deploy", tofu("deploy")),
     ]
 

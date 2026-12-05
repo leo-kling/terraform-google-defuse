@@ -21,7 +21,7 @@ Your gcloud default project points elsewhere? Copy `.env.example` to `.env` (git
 | [ruff](https://docs.astral.sh/ruff/) | Formatting and linting |
 | [mypy](https://mypy-lang.org) | Type checking (strict) |
 | [pytest](https://pytest.org) | Tests. They never call Google Cloud: clients are faked, and catalog rules run on a real catalog extract (`tests/fixtures/catalog_sample.json`) |
-| [OpenTofu](https://opentofu.org) | Deploys Defuse (`tofu/` is the module, `deploy/` calls it) |
+| [OpenTofu](https://opentofu.org) | Deploys Defuse (the repository root is the module, `deploy/` calls it). The module also works with Terraform |
 | [gcloud](https://cloud.google.com/sdk) | Google Cloud login |
 
 ## Tasks
@@ -40,7 +40,7 @@ Your gcloud default project points elsewhere? Copy `.env.example` to `.env` (git
 ```
 src/main.py      entry points of the two Cloud Run functions
 src/defuse/      kill switch, anti-burst, pricing, Firestore state
-tofu/            the OpenTofu module (everything that gets deployed)
+*.tf             the OpenTofu/Terraform module (everything that gets deployed)
 deploy/          minimal config calling the module
 tools/           install, check and stress scripts, gcp.py shared helpers (not deployed)
 tests/

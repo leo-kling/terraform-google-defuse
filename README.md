@@ -3,6 +3,7 @@
 ![version](https://img.shields.io/badge/version-1.0-f7f57c)
 ![python](https://img.shields.io/badge/python-3.14-00c914)
 ![opentofu](https://img.shields.io/badge/opentofu-1.10%2B-00c914)
+![terraform](https://img.shields.io/badge/terraform-1.10%2B-00c914)
 ![license](https://img.shields.io/badge/license-MIT-00c914)
 [![Discord](https://img.shields.io/discord/1444015032252895275)](https://discord.gg/SgXCAQpTxy)
 
@@ -15,7 +16,7 @@ Defuse surprise Google Cloud bills before they explode: a kill switch for Google
 > [!NOTE]
 > **Rewritten with AI.** Defuse 1.0 was rebuilt from scratch with an AI coding assistant (Claude Code). I steered and reviewed every change, but to be honest, on this project the AI writes better code than I do, so I let it. The slow part was never the code anyway: it was the hundred or so hours spent working out how GCP billing actually behaves (delays, SKUs, metrics), and this version stands on that work.
 >
-> If you'd rather not run AI-written code, that's completely fine, and I understand. [NoBBomb 0.1](https://github.com/leo-kling/gcp-defuse/tree/v0.1) was written by hand and stays available. It is rougher around the edges, but it is where all that billing groundwork was done.
+> If you'd rather not run AI-written code, that's completely fine, and I understand. [NoBBomb 0.1](https://github.com/leo-kling/terraform-google-defuse/tree/v0.1) was written by hand and stays available. It is rougher around the edges, but it is where all that billing groundwork was done.
 
 ## Why
 
@@ -87,11 +88,12 @@ The installer asks a few questions, writes `deploy/terraform.tfvars` and deploys
 
 Remove it with `mise run destroy`. It leaves the `gcf-artifacts` repository and the `gcf-v2-sources-*` bucket, which Google creates for all Cloud Run functions of the project: delete them by hand if Defuse was your only function.
 
-**Already using OpenTofu/Terraform?** Use the module directly. Your `google` provider needs `user_project_override = true` and `billing_project` set, because the Budgets API requires a quota project. On a new project, enable `cloudresourcemanager.googleapis.com` and `cloudbilling.googleapis.com` first (on the `billing_project` too): OpenTofu needs them before it can enable the rest.
+**Already using OpenTofu/Terraform?** Use the module from the [OpenTofu](https://search.opentofu.org/module/leo-kling/defuse/google) or [Terraform](https://registry.terraform.io/modules/leo-kling/defuse/google) registry. With `version = "~> 1.0"`, each `init -upgrade` (or a CI run from a clean checkout) picks up the latest 1.x: minor versions never change a default or break a configuration. Your `google` provider needs `user_project_override = true` and `billing_project` set, because the Budgets API requires a quota project. On a new project, enable `cloudresourcemanager.googleapis.com` and `cloudbilling.googleapis.com` first (on the `billing_project` too): OpenTofu needs them before it can enable the rest.
 
 ```hcl
 module "defuse" {
-  source         = "git::https://github.com/leo-kling/gcp-defuse.git//tofu?ref=v1.0.0"
+  source         = "leo-kling/defuse/google"
+  version        = "~> 1.0"
   project_id     = "my-project"
   monthly_budget = 50
   alert_emails   = ["me@example.com"]
@@ -102,7 +104,8 @@ module "defuse" {
 
 ```hcl
 module "defuse" {
-  source         = "git::https://github.com/leo-kling/gcp-defuse.git//tofu?ref=v1.0.0"
+  source         = "leo-kling/defuse/google"
+  version        = "~> 1.0"
   for_each       = { "project-a" = 50, "project-b" = 20 }
   project_id     = each.key
   monthly_budget = each.value
@@ -114,7 +117,7 @@ module "defuse" {
 
 ## Configuration
 
-Main module variables (all of them are in [`tofu/variables.tf`](tofu/variables.tf)):
+Main module variables (all of them are in [`variables.tf`](variables.tf)):
 
 | Variable | Default | |
 |---|---|---|

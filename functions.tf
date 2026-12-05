@@ -2,7 +2,7 @@
 
 data "archive_file" "source" {
   type       = "zip"
-  source_dir = "${path.module}/../src"
+  source_dir = "${path.module}/src"
   # One file per project: several module instances (for_each) build in parallel.
   output_path = "${path.root}/.terraform/tmp/defuse-src-${var.project_id}.zip"
   # Fixed mode so the hash (and therefore redeploys) does not depend on the

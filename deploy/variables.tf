@@ -1,5 +1,5 @@
 # Only the settings most users need. Every other knob of the module keeps its
-# default; see ../tofu/variables.tf to expose more.
+# default; see ../variables.tf to expose more.
 
 variable "project_id" {
   description = "ID of the project to protect."
@@ -83,7 +83,7 @@ variable "unpriced_action" {
 }
 
 variable "notification_channels" {
-  description = "Extra notification channels (Slack...) by kind of alert: all, kill_switch, alerts, silence. See tofu/variables.tf."
+  description = "Extra notification channels (Slack...) by kind of alert: all, kill_switch, alerts, silence. See ../variables.tf."
   type        = map(list(string))
   default     = {}
 }

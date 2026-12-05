@@ -1,4 +1,4 @@
-"""Cloud Run functions entry points (deployed by the OpenTofu module in tofu/)."""
+"""Cloud Run functions entry points (deployed by the OpenTofu module at the repository root)."""
 
 from datetime import UTC, datetime, timedelta
 from typing import Any

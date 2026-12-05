@@ -39,7 +39,7 @@ Never edit, commit or print `deploy/terraform.tfvars` (project id, e-mails) or `
 
 - `mise run check` must pass: format, lint, mypy strict, tests, `src/requirements.txt` sync, `tofu fmt` and `tofu validate`, in parallel. After changing runtime dependencies, run `mise run lock`. `mise run check --fix` formats.
 - Tests never call Google Cloud: clients are faked. Pricing rules run on a real catalog extract (`tests/fixtures/catalog_sample.json`).
-- Layout: `src/main.py` (entry points), `src/defuse/` (logic), `tofu/` (the module), `deploy/` (calls the module), `tools/` (install, check, stress; not deployed).
+- Layout: `src/main.py` (entry points), `src/defuse/` (logic), `*.tf` at the root (the module, published as `leo-kling/defuse/google`), `deploy/` (calls the module), `tools/` (install, check, stress; not deployed).
 - Design rules:
   - Estimates must err high: most expensive matching SKU, highest tier, no free tier. Never hard-code a price or a SKU id.
   - Every kill action is idempotent, and errors are raised, not swallowed, so Pub/Sub retries.

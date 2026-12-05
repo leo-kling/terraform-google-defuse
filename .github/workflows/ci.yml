@@ -29,6 +29,6 @@ jobs:
       - uses: opentofu/setup-opentofu@v2
         with:
           tofu_version: 1.13.11
-      - run: tofu fmt -check -recursive tofu deploy
-      - run: tofu -chdir=tofu init -backend=false && tofu -chdir=tofu validate
+      - run: tofu fmt -check . && tofu fmt -check -recursive deploy
+      - run: tofu init -backend=false && tofu validate
       - run: tofu -chdir=deploy init -backend=false && tofu -chdir=deploy validate

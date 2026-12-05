@@ -622,6 +622,37 @@ def test_retry_propagation_waits_for_freshly_enabled_apis() -> None:
         install.retry_propagation(denied, lambda _s: pytest.fail("no retry on a real 403"))
 
 
+def test_wait_for_new_project_retries_until_it_can_be_used() -> None:
+    # The real answer, minutes after `gcloud projects create`, even for its owner.
+    not_ready = ApiError(
+        403,
+        "Caller does not have required permission to use project p. Grant the caller the"
+        " roles/serviceusage.serviceUsageConsumer role",
+        {"PERMISSION_DENIED"},
+    )
+    attempts: list[int] = []
+
+    def fresh() -> str:
+        attempts.append(1)
+        if len(attempts) < 4:
+            raise not_ready
+        return "ok"
+
+    assert install.wait_for_new_project(fresh, lambda _s: None) == "ok"
+    assert ApiError(403, "x", {"USER_PROJECT_DENIED"}).project_not_ready
+
+    def denied() -> str:
+        raise ApiError(403, "denied", {"PERMISSION_DENIED"})
+
+    with pytest.raises(ApiError):
+        install.wait_for_new_project(denied, lambda _s: pytest.fail("no retry on a real 403"))
+
+    sleeps: list[float] = []
+    with pytest.raises(ApiError):
+        install.wait_for_new_project(lambda: (_ for _ in ()).throw(not_ready), sleeps.append)
+    assert sum(sleeps) == 180  # then the permission is really missing
+
+
 def test_explain() -> None:
     assert "gcloud services enable cloudbilling.googleapis.com --project p" in install.explain(
         disabled_error(), "p"
@@ -922,7 +953,8 @@ def test_rerun_without_the_advanced_questions_keeps_and_shows_them(
     assert "API call guard        100,000 calls over 1 h: KILL" in out
     assert "Unpriced usage        KILL" in out
     assert "Notification channel  " + SLACK in out  # not listed: shown by name
-    assert "anti_burst_monthly_percent = null, update_check_enabled = false, custom = 1" in out
+    assert "Early cut             off (anti_burst_monthly_percent = null)" in out
+    assert "update_check_enabled = false, custom = 1" in out
 
 
 def test_rerun_with_yes_keeps_the_advanced_settings(tmp_path: Path) -> None:
@@ -1227,3 +1259,16 @@ def test_install_warns_that_defuse_takes_the_free_firestore_quota(
     env = make_env(tmp_path, GoogleWithFirestore(databases))
     assert install.main(all_flags("--no-apply"), env) == 0
     assert ("has no Firestore database yet" in capsys.readouterr().out) is warned
+
+
+def test_summary_shows_the_early_cut() -> None:
+    """The anti-burst's month window is the main protection: always on the summary."""
+    s = install.Settings(project_id="p", monthly_budget=0.2, alert_emails=[ACCOUNT])
+    eur = "{} EUR".format
+    assert install.early_cut_row(s, eur) == (
+        "when the month's estimate reaches 100% of the budget (0.2 EUR), checked every 5 minutes"
+    )
+    s.kept = {"anti_burst_monthly_percent": 50}
+    assert "50% of the budget (0.1 EUR)" in install.early_cut_row(s, eur)
+    s.kept = {"anti_burst_enabled": False}
+    assert "only the budget notification acts" in install.early_cut_row(s, eur)

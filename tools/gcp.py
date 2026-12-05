@@ -110,6 +110,14 @@ class ApiError(Exception):
         """The API called (or the quota project's) is not enabled."""
         return "SERVICE_DISABLED" in self.reasons or "has not been used in project" in self.message
 
+    @property
+    def project_not_ready(self) -> bool:
+        """The quota project cannot be used (yet): about 2 minutes after its creation."""
+        return (
+            "USER_PROJECT_DENIED" in self.reasons
+            or "required permission to use project" in self.message
+        )
+
 
 def call(
     session: Session,

@@ -472,6 +472,30 @@ def retry_propagation[T](fn: Callable[[], T], sleep: Callable[[float], None], tr
     raise AssertionError("unreachable")
 
 
+def wait_for_new_project[T](
+    fn: Callable[[], T], sleep: Callable[[float], None], tries: int = 19
+) -> T:
+    """Retry while a project created minutes ago cannot be used yet (about 2 minutes).
+
+    Until then, any call billed to it answers 403 "Caller does not have required
+    permission to use project", even for its owner. Gives up after 3 minutes: then
+    the permission is really missing.
+    """
+    for attempt in range(tries):
+        try:
+            return fn()
+        except ApiError as exc:
+            if not exc.project_not_ready or attempt == tries - 1:
+                raise
+            if attempt == 0:
+                console.print(
+                    "Google does not let a new project be used for about 2 minutes after"
+                    " its creation: waiting..."
+                )
+            sleep(10)
+    raise AssertionError("unreachable")
+
+
 def billing_info(session: Session, project: str) -> dict[str, Any]:
     return call(session, "GET", f"{CLOUD_BILLING}/projects/{project}/billingInfo")
 
@@ -741,7 +765,10 @@ class Installer:
     def preflight(self, session: Session, project: str) -> Billing:
         """Enable the bootstrap APIs, then read billing (account and currency)."""
         try:
-            missing = apis_to_enable(service_states(session, project, BOOTSTRAP_APIS))
+            states = wait_for_new_project(
+                lambda: service_states(session, project, BOOTSTRAP_APIS), self.env.sleep
+            )
+            missing = apis_to_enable(states)
             if missing:
                 console.print("OpenTofu needs these APIs before it can plan: " + ", ".join(missing))
                 if not self.confirm(f"Enable them on {project}?"):
@@ -1151,6 +1178,24 @@ def channels_row(settings: Settings, labels: dict[str, str]) -> str:
     return shown or "[dim]e-mail only[/]"
 
 
+# Not asked, but shown on their own row of the summary.
+EARLY_CUT = ("anti_burst_enabled", "anti_burst_monthly_percent")
+
+
+def early_cut_row(settings: Settings, money: Callable[[float], str]) -> str:
+    """The anti-burst's month-to-date window: what acts before the budget notification."""
+    if settings.kept.get("anti_burst_enabled", True) is False:
+        return "[dim]off (anti_burst_enabled = false): only the budget notification acts[/]"
+    percent = settings.kept.get("anti_burst_monthly_percent", 100)
+    if percent is None:
+        return "[dim]off (anti_burst_monthly_percent = null)[/]"
+    limit = settings.monthly_budget * percent / 100
+    return (
+        f"when the month's estimate reaches {fmt_number(percent)}% of the budget"
+        f" ({money(limit)}), checked every 5 minutes"
+    )
+
+
 def summary(settings: Settings, billing: Billing, labels: dict[str, str] | None = None) -> Panel:
     currency = billing.currency or "(billing account currency)"
 
@@ -1169,6 +1214,7 @@ def summary(settings: Settings, billing: Billing, labels: dict[str, str] | None 
         ("Alerts to", escape(", ".join(settings.alert_emails))),
         ("Notification channel", channels_row(settings, labels or {})),
         ("Region", settings.region),
+        ("Early cut", early_cut_row(settings, money)),
         (
             "Rolling window",
             f"{money(settings.rolling_limit)} over {fmt_number(settings.rolling_hours)} h"
@@ -1190,7 +1236,7 @@ def summary(settings: Settings, billing: Billing, labels: dict[str, str] | None 
     ]
     # Settings the installer does not ask about, when the file sets them: shown, so that
     # it is clear they are kept.
-    asked = {v for v in VARIABLES if v not in NOT_ASKED}
+    asked = {v for v in VARIABLES if v not in NOT_ASKED} | set(EARLY_CUT)
     if kept := [f"{k} = {hcl(v)}" for k, v in tfvars_values(settings).items() if k not in asked]:
         rows.append(("Kept from the file", escape(", ".join(kept))))
     rows.append(("Cost of Defuse", "usually nothing, or a few cents a month"))

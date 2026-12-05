@@ -17,6 +17,21 @@ ACCOUNT = "me@example.com"
 SU = f"https://serviceusage.googleapis.com/v1/projects/{PROJECT}"
 BILLING_INFO = f"https://cloudbilling.googleapis.com/v1/projects/{PROJECT}/billingInfo"
 BILLING_ACCOUNT = "https://cloudbilling.googleapis.com/v1/billingAccounts/0123AB-4567CD-89EF01"
+CHANNELS = f"https://monitoring.googleapis.com/v3/projects/{PROJECT}/notificationChannels"
+SLACK = f"projects/{PROJECT}/notificationChannels/111"
+CHAT = f"projects/{PROJECT}/notificationChannels/222"
+DEFUSE_EMAIL = f"projects/{PROJECT}/notificationChannels/999"
+LISTED_CHANNELS = [
+    {"name": SLACK, "type": "slack", "displayName": "Defuse alerts"},
+    {"name": CHAT, "type": "google_chat", "displayName": "Ops room"},
+    # Defuse's own e-mail channel: not offered, it already gets everything.
+    {
+        "name": DEFUSE_EMAIL,
+        "type": "email",
+        "displayName": "Defuse - me@example.com",
+        "userLabels": {"app": "defuse"},
+    },
+]
 
 
 @pytest.fixture(autouse=True)
@@ -38,7 +53,7 @@ class FakeResponse:
 
 
 class FakeGoogle:
-    """Service Usage + Cloud Billing + Resource Manager, in memory."""
+    """Service Usage + Cloud Billing + Resource Manager + Monitoring channels, in memory."""
 
     def __init__(
         self,
@@ -46,11 +61,13 @@ class FakeGoogle:
         billing_enabled: bool = True,
         polls_before_done: int = 1,
         currency: FakeResponse | None = None,
+        channels: FakeResponse | None = None,
     ) -> None:
         self.enabled = set() if enabled is None else enabled
         self.billing_enabled = billing_enabled
         self.polls_left = polls_before_done
         self.currency = currency or FakeResponse(200, {"currencyCode": "EUR"})
+        self.channels = channels or FakeResponse(200, {"notificationChannels": LISTED_CHANNELS})
         self.calls: list[tuple[str, str, Any]] = []
         self.sessions: list[str | None] = []
 
@@ -76,6 +93,8 @@ class FakeGoogle:
             )
         if url == BILLING_ACCOUNT:
             return self.currency
+        if url == CHANNELS and method == "GET":
+            return self.channels
         if url.endswith("/v3/projects:search"):
             return FakeResponse(200, {"projects": [{"projectId": PROJECT, "displayName": "Box"}]})
         return FakeResponse(404, {"error": {"message": f"no fake for {url}"}})
@@ -231,11 +250,12 @@ def test_parse_tfvars_reads_maps_and_writes_them_back() -> None:
     }
     values = install.parse_tfvars(text)
     assert values == {"notification_channels": channels}
-    # Not asked by the installer: kept, and written back the same.
-    settings = full_settings(kept={"notification_channels": channels})
+    settings = full_settings(notification_channels=channels)
     rendered = install.render_tfvars(install.tfvars_values(settings), "EUR")
     assert install.parse_tfvars(rendered)["notification_channels"] == channels
     assert install.hcl({"a b": 1}) == '{ "a b" = 1 }'
+    assert install.assignment("m", {"a b": 1, "c": 2}) == 'm = {\n  "a b" = 1\n  c     = 2\n}'
+    assert install.assignment("m", {}) == "m = {  }"
 
 
 @pytest.mark.parametrize(
@@ -268,6 +288,7 @@ def full_settings(**overrides: Any) -> install.Settings:
         api_calls_action="KILL",
         unpriced_action="KILL",
         ai_review=True,
+        notification_channels={"all": [SLACK], "silence": [CHAT]},
         kept={"billing_account": "0123AB-4567CD-89EF01", "anti_burst_enabled": False, "x": 1},
     )
     for key, value in overrides.items():
@@ -284,6 +305,10 @@ def test_render_then_parse_round_trips() -> None:
     assert "# SHUTDOWN: unlinks billing, then DELETES the project" in text
     assert 'alert_emails = ["a@example.com", "b@example.com"]' in text
     assert "# Kept from the previous file.\nx = 1\n" in text
+    assert (
+        f'notification_channels = {{\n  all     = ["{SLACK}"]\n  silence = ["{CHAT}"]\n}}\n' in text
+    )
+    assert "# Extra alert channels (Slack" in text
     assert all(len(line) <= 88 for line in text.splitlines())
 
 
@@ -377,6 +402,22 @@ def test_other_parsers() -> None:
     )
 
 
+def test_channel_parsers() -> None:
+    assert install.parse_channel(f" {SLACK} ") == SLACK
+    for bad in ["111", "projects/p/notificationChannels/", "projects/p/alertPolicies/1"]:
+        with pytest.raises(ValueError, match="Not a channel name"):
+            install.parse_channel(bad)
+    # Kinds and names are kept as written (OpenTofu validates them); empty lists dropped.
+    assert install.parse_channel_map({"all": [SLACK], "silence": [], "typo": ["x"]}) == {
+        "all": [SLACK],
+        "typo": ["x"],
+    }
+    malformed: list[Any] = [[SLACK], {"all": SLACK}, {"all": [1]}]
+    for value in malformed:
+        with pytest.raises(ValueError, match="kind to a list"):
+            install.parse_channel_map(value)
+
+
 def test_prefill_keeps_only_valid_values() -> None:
     existing = {
         "project_id": PROJECT,
@@ -401,6 +442,10 @@ def test_flags_parse_and_off() -> None:
         ["--rolling-limit", "off", "--api-calls-limit", "100,000", "--action", "none"]
     )
     assert (args.rolling_limit, args.api_calls_limit, args.action) == (install.OFF, 100_000, "NONE")
+    assert install.parse_args(["--notification-channel", SLACK]).notification_channel == SLACK
+    assert install.parse_args(["--notification-channel", "OFF"]).notification_channel == install.OFF
+    with pytest.raises(SystemExit):
+        install.parse_args(["--notification-channel", "my-slack"])
     with pytest.raises(SystemExit):
         install.parse_args(["--project", "Bad_Project"])
     with pytest.raises(SystemExit):
@@ -468,6 +513,24 @@ def test_enable_apis_times_out_and_reports_errors() -> None:
 
     with pytest.raises(install.InstallError, match="failed: no"):
         install.enable_apis(Failing(), PROJECT, ["x"], lambda _s: None)
+
+
+def test_list_channels_pages_and_skips_defuses_own() -> None:
+    class Paged(FakeGoogle):
+        def request(self, method: str, url: str, **kwargs: Any) -> FakeResponse:
+            self.calls.append((method, url, kwargs.get("params")))
+            if (kwargs.get("params") or {}).get("pageToken") == "next":
+                return FakeResponse(200, {"notificationChannels": LISTED_CHANNELS[1:]})
+            body = {"notificationChannels": LISTED_CHANNELS[:1], "nextPageToken": "next"}
+            return FakeResponse(200, body)
+
+    google = Paged()
+    assert install.list_channels(google, PROJECT) == {
+        SLACK: "Defuse alerts (slack)",
+        CHAT: "Ops room (google_chat)",
+    }
+    assert google.urls() == [CHANNELS, CHANNELS]
+    assert install.list_channels(FakeGoogle(channels=FakeResponse(200, {})), PROJECT) == {}
 
 
 def disabled_error() -> ApiError:
@@ -642,7 +705,7 @@ def test_tofu_failure_returns_its_code(tmp_path: Path, capsys: pytest.CaptureFix
     assert "Wait a minute" in out
 
 
-def test_interactive_run(tmp_path: Path) -> None:
+def test_interactive_run(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     google, runner = FakeGoogle(), FakeRunner(account="")
     prompter = FakePrompter(
         ("confirm", True),  # run gcloud auth login
@@ -662,6 +725,7 @@ def test_interactive_run(tmp_path: Path) -> None:
         ("text", None),  # 1 hour
         ("select", "KILL"),
         ("select", None),  # unpriced usage: ALERT
+        ("select", "Defuse alerts (slack)"),  # notification channel, listed
         ("confirm", False),  # no Gemini review
         ("confirm", False),  # don't deploy now
     )
@@ -681,9 +745,15 @@ def test_interactive_run(tmp_path: Path) -> None:
         "api_calls_limit": 100_000,
         "api_calls_window_hours": 1,
         "api_calls_action": "KILL",
+        "notification_channels": {"all": [SLACK]},
     }
     budget_question = next(q for q in prompter.asked if q[1].startswith("Monthly budget"))
     assert budget_question[1] == "Monthly budget (EUR):"
+    channel_question = next(q for q in prompter.asked if q[1].startswith("Where else"))
+    assert channel_question[2] == "None (e-mail only)"  # nothing set yet
+    out = capsys.readouterr().out
+    assert f"monitoring/alerting/notifications?project={PROJECT}" in out
+    assert "Notification channel  Defuse alerts (slack)" in out
 
 
 def test_interactive_flags_skip_their_questions(tmp_path: Path) -> None:
@@ -711,6 +781,8 @@ def test_interactive_flags_skip_their_questions(tmp_path: Path) -> None:
         "off",
         "--unpriced-action",
         "kill",
+        "--notification-channel",
+        "off",
     ]
     prompter.answers.insert(0, ("confirm", True))  # enable APIs
     assert install.main(argv, env) == 0
@@ -718,6 +790,7 @@ def test_interactive_flags_skip_their_questions(tmp_path: Path) -> None:
     assert runner.ran("tofu") == install.tofu_commands(yes=False)
     assert 'action = "SHUTDOWN"' in env.tfvars.read_text()
     assert 'unpriced_action = "KILL"' in env.tfvars.read_text()
+    assert "notification_channels" not in env.tfvars.read_text()
 
 
 def test_switching_project_with_a_live_state_asks_first(tmp_path: Path) -> None:
@@ -771,3 +844,128 @@ def test_shutdown_given_by_flag_is_confirmed_by_yes(tmp_path: Path) -> None:
     env = make_env(tmp_path, prompter=FakePrompter(), interactive=True)
     installer = install.Installer(install.parse_args(["--yes", "--action", "SHUTDOWN"]), env)
     assert installer.ask_action(PROJECT, "DISABLE_BILLING") == "SHUTDOWN"
+
+
+# --- Notification channel ----------------------------------------------------------------
+
+OTHER = f"projects/{PROJECT}/notificationChannels/333"
+
+
+def channel_installer(
+    tmp_path: Path, *answers: tuple[str, Any], argv: list[str] | None = None
+) -> tuple[install.Installer, FakePrompter]:
+    prompter = FakePrompter(*answers)
+    env = make_env(tmp_path, prompter=prompter, interactive=True)
+    return install.Installer(install.parse_args(argv or []), env), prompter
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        (None, {"all": [SLACK, CHAT], "kill_switch": [OTHER]}),  # default: keep both
+        ("Ops room (google_chat)", {"all": [CHAT], "kill_switch": [OTHER]}),
+        ("None (e-mail only)", {"kill_switch": [OTHER]}),
+    ],
+)
+def test_channel_question_keeps_the_other_kinds(
+    tmp_path: Path, answer: str | None, expected: dict[str, list[str]]
+) -> None:
+    installer, prompter = channel_installer(tmp_path, ("select", answer))
+    prefill = {"notification_channels": {"kill_switch": [OTHER], "all": [SLACK, CHAT]}}
+    assert installer.ask_channels(prefill, FakeGoogle(), PROJECT) == expected
+    assert prompter.asked[0][2] == "Keep the current 2 channels"
+    assert installer.channel_labels[CHAT] == "Ops room (google_chat)"
+
+
+def test_channel_question_preselects_the_current_channel(tmp_path: Path) -> None:
+    installer, prompter = channel_installer(tmp_path, ("select", None))
+    # The file names the project by number, the API by id: same channel id, same channel.
+    current = "projects/123456789/notificationChannels/222"
+    prefill = {"notification_channels": {"all": [current]}}
+    assert installer.ask_channels(prefill, FakeGoogle(), PROJECT) == {"all": [current]}
+    assert prompter.asked[0][2] == "Ops room (google_chat)"
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        FakeResponse(
+            403,
+            {
+                "error": {
+                    "message": "Cloud Monitoring API has not been used in project 1 before",
+                    "status": "PERMISSION_DENIED",
+                    "details": [{"reason": "SERVICE_DISABLED"}],
+                }
+            },
+        ),
+        FakeResponse(403, {"error": {"message": "denied [monitoring]"}}),
+    ],
+)
+def test_channel_listing_failure_falls_back_to_typing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], failure: FakeResponse
+) -> None:
+    prompter = FakePrompter(
+        ("select", "Enter a channel name"),
+        ("text", OTHER),
+        ("confirm", False),  # no Gemini review
+    )
+    google = FakeGoogle(channels=failure)
+    env = make_env(tmp_path, google, prompter=prompter, interactive=True)
+    argv = ["--action", "NONE", "--region", "us-central1", "--rolling-limit", "off"]
+    assert install.main(all_flags("--no-apply", "--api-calls-limit", "off", *argv), env) == 0
+    assert prompter.answers == []
+    assert CHANNELS in google.urls("GET")
+    assert not any("monitoring" in url for url in google.urls("POST"))  # nothing enabled for it
+    assert install.parse_tfvars(env.tfvars.read_text())["notification_channels"] == {"all": [OTHER]}
+    out = capsys.readouterr().out
+    assert "Could not list the notification channels" in out
+    assert "Notification channel  " + OTHER in out
+    channel_question = next(q for q in prompter.asked if q[1].startswith("Where else"))
+    assert channel_question[2] == "None (e-mail only)"
+
+
+def test_channel_listing_error_of_any_kind_is_only_a_note(tmp_path: Path) -> None:
+    class Offline(FakeGoogle):
+        def request(self, method: str, url: str, **kwargs: Any) -> FakeResponse:
+            raise ConnectionError("network is down")
+
+    # The current channel cannot be listed: it is offered as it is, and pre-selected.
+    installer, prompter = channel_installer(tmp_path, ("select", None))
+    prefill = {"notification_channels": {"all": [OTHER]}}
+    assert installer.ask_channels(prefill, Offline(), PROJECT) == {"all": [OTHER]}
+    assert prompter.asked[0][2] == f"{OTHER} (current)"
+
+
+@pytest.mark.parametrize(
+    ("flags", "expected"),
+    [
+        (["--notification-channel", CHAT], {"all": [CHAT], "kill_switch": [OTHER]}),
+        (["--notification-channel", "off"], {"kill_switch": [OTHER]}),
+        ([], {"all": [SLACK, OTHER], "kill_switch": [OTHER]}),  # no flag: as it was
+    ],
+)
+def test_channel_flag_without_a_terminal(
+    tmp_path: Path, flags: list[str], expected: dict[str, list[str]]
+) -> None:
+    google = FakeGoogle(enabled=set(install.BOOTSTRAP_APIS))
+    env = make_env(tmp_path, google)
+    env.tfvars.write_text(
+        f'project_id = "{PROJECT}"\nmonthly_budget = 5\nalert_emails = ["{ACCOUNT}"]\n'
+        f'notification_channels = {{\n  all = ["{SLACK}", "{OTHER}"]\n'
+        f'  kill_switch = ["{OTHER}"]\n}}\n'
+    )
+    assert install.main(["--yes", "--no-apply", *flags], env) == 0
+    assert install.parse_tfvars(env.tfvars.read_text())["notification_channels"] == expected
+    assert CHANNELS not in google.urls()  # no question, no listing
+
+
+def test_channels_row() -> None:
+    settings = install.Settings(PROJECT, 5, [ACCOUNT])
+    assert install.channels_row(settings, {}) == "[dim]e-mail only[/]"
+    settings.notification_channels = {"all": [SLACK, OTHER], "silence": [CHAT]}
+    assert install.channels_row(settings, {SLACK: "Defuse [x] (slack)"}) == (
+        f"Defuse \\[x] (slack), {OTHER} (+ channels for silence)"
+    )
+    settings.notification_channels = {"silence": [CHAT]}
+    assert install.channels_row(settings, {}) == "[dim]e-mail only[/] (+ channels for silence)"

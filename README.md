@@ -83,6 +83,8 @@ mise run install   # login, project, budget, action, e-mails... then deploys
 
 The installer asks a few questions, writes `deploy/terraform.tfvars` and deploys. The first deploy takes about 10 minutes, mostly waiting for Google to set up the new APIs. Run it again to change a setting. Prefer doing it by hand? Run `mise run login`, copy `deploy/terraform.tfvars.example` to `deploy/terraform.tfvars`, enable two APIs OpenTofu needs on a new project (`gcloud services enable cloudresourcemanager.googleapis.com cloudbilling.googleapis.com --project PROJECT`), then `mise run deploy`.
 
+**Recommended:** give Defuse a channel of its own, such as a dedicated Slack channel. E-mails get filtered or lost, and some alerts must not be missed (the kill switch acted, Defuse went blind). The installer lists the project's channels; see [Slack and other channels](#slack-and-other-channels) to create one.
+
 Remove it with `mise run destroy`. It leaves the `gcf-artifacts` repository and the `gcf-v2-sources-*` bucket, which Google creates for all Cloud Run functions of the project: delete them by hand if Defuse was your only function.
 
 **Already using OpenTofu/Terraform?** Use the module directly. Your `google` provider needs `user_project_override = true` and `billing_project` set, because the Budgets API requires a quota project. On a new project, enable `cloudresourcemanager.googleapis.com` and `cloudbilling.googleapis.com` first (on the `billing_project` too): OpenTofu needs them before it can enable the rest.
@@ -129,7 +131,7 @@ Main module variables (all of them are in [`tofu/variables.tf`](tofu/variables.t
 | `api_calls_action` | `ALERT` | `ALERT` (e-mail, once a day) or `KILL` (run `action`) |
 | `unpriced_action` | `ALERT` | Usage of a watched service that Defuse cannot price: `ALERT` (e-mail, once a month) or `KILL` (run `action`) |
 | `ai_review_enabled` | `false` | [Gemini review](#gemini-review): a daily look at the last 8 days, e-mailing a warning if something seems wrong |
-| `notification_channels` | `{}` | [Slack and other channels](#watched-services), by kind of alert, on top of `alert_emails` |
+| `notification_channels` | `{}` | [Slack and other channels](#slack-and-other-channels), by kind of alert, on top of `alert_emails` |
 | `region` | `us-central1` | Where the functions and the Firestore database run |
 
 The anti-burst guard watches the calendar month, a rolling window (for example "no more than $5 in any 24 hours"), or both: the first limit reached triggers the action. A rolling window catches a burst early in the month, long before the monthly budget is in sight.
@@ -152,7 +154,9 @@ You get an e-mail when:
 - Defuse goes blind: Cloud Monitoring no longer shows even its own Firestore reads or API calls for an hour (a metric renamed, a role lost), so an estimate of 0 would look healthy;
 - Defuse itself fails, or stops running: no budget notification for a day, or no anti-burst run for an hour.
 
-**Slack and other channels.** Create the channel once in the console (*Monitoring > Alerting > Edit notification channels*: Slack, Google Chat, PagerDuty, SMS, webhook...), get its full name (`gcloud beta monitoring channels list --format 'value(name, displayName)'`), and route Defuse alerts to it by kind: `all`, `kill_switch` (Defuse acted, or failed to), `alerts` (warnings and errors) or `silence` (Defuse stopped running). `alert_emails` still get everything, including Google's budget e-mails, which stay e-mail only.
+### Slack and other channels
+
+Create the channel once in the console (*Monitoring > Alerting > Edit notification channels*: Slack, Google Chat, PagerDuty, SMS, webhook...), get its full name (`gcloud beta monitoring channels list --format 'value(name, displayName)'`), and route Defuse alerts to it by kind: `all`, `kill_switch` (Defuse acted, or failed to), `alerts` (warnings and errors) or `silence` (Defuse stopped running). `alert_emails` still get everything, including Google's budget e-mails, which stay e-mail only.
 
 ```hcl
 notification_channels = {

@@ -9,7 +9,8 @@
                  before it can even plan), checks that billing is linked, reads the
                  billing account currency
   5. questions   budget, action, e-mails, region, optional rolling window, API
-                 call guard and daily Gemini review. Defaults come from
+                 call guard, notification channel (Slack...) and daily Gemini
+                 review. Defaults come from
                  deploy/terraform.tfvars: re-running the installer is how you
                  change the settings
   6. tfvars      writes deploy/terraform.tfvars (the previous one is kept as .bak)
@@ -23,7 +24,8 @@ Usage: mise run install [--project ID] [--budget 50] [--action DISABLE_BILLING|S
          [--emails me@example.com,you@example.com] [--region europe-west1]
          [--rolling-limit 5|off] [--rolling-hours 24]
          [--api-calls-limit 100000|off] [--api-calls-window-hours 1]
-         [--api-calls-action ALERT|KILL] [--ai-review on|off] [--yes] [--no-apply]
+         [--api-calls-action ALERT|KILL] [--notification-channel NAME|off]
+         [--ai-review on|off] [--yes] [--no-apply]
   --no-apply  write deploy/terraform.tfvars and stop (deploy later: mise run deploy)
 """
 
@@ -51,6 +53,7 @@ from gcp import ApiError, Session, call, console
 ROOT = Path(__file__).resolve().parents[1]
 SERVICE_USAGE = "https://serviceusage.googleapis.com/v1"
 CLOUD_BILLING = "https://cloudbilling.googleapis.com/v1"
+MONITORING = "https://monitoring.googleapis.com/v3"
 # OpenTofu enables every other API itself, but needs these two to plan at all:
 # reading the project (google_project_service) and its billing account.
 BOOTSTRAP_APIS = ("cloudresourcemanager.googleapis.com", "cloudbilling.googleapis.com")
@@ -86,6 +89,7 @@ REGIONS = {
 }
 REGION = re.compile(r"^[a-z]+-[a-z]+[0-9]+$")  # the module's own validation
 EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+CHANNEL = re.compile(r"^projects/[^/]+/notificationChannels/[^/]+$")  # the module's validation
 MAX_EMAILS = 5
 MAX_HOURS = 744  # usage metrics are kept 6 weeks
 OFF = "off"  # flag value turning an optional guard off
@@ -97,6 +101,7 @@ VARIABLES = (
     "monthly_budget",
     "action",
     "alert_emails",
+    "notification_channels",
     "region",
     "billing_account",
     "anti_burst_enabled",
@@ -234,12 +239,22 @@ def hcl(value: Any) -> str:
     if isinstance(value, list | tuple):
         return "[" + ", ".join(hcl(v) for v in value) + "]"
     if isinstance(value, dict):
-        entries = (
-            f"{k if re.fullmatch(r'[A-Za-z_][\w-]*', k) else hcl(k)} = {hcl(v)}"
-            for k, v in value.items()
-        )
-        return "{ " + ", ".join(entries) + " }"
+        return "{ " + ", ".join(f"{hcl_key(k)} = {hcl(v)}" for k, v in value.items()) + " }"
     return json.dumps(str(value), ensure_ascii=False).replace("${", "$${").replace("%{", "%%{")
+
+
+def hcl_key(key: str) -> str:
+    """A map key: bare when it is an identifier, else quoted."""
+    return key if re.fullmatch(r"[A-Za-z_][\w-]*", key) else hcl(key)
+
+
+def assignment(key: str, value: Any) -> str:
+    """`key = value`; a map gets one line per entry, aligned like `tofu fmt` does."""
+    if not isinstance(value, dict) or not value:
+        return f"{key} = {hcl(value)}"
+    width = max(len(hcl_key(k)) for k in value)
+    entries = [f"  {hcl_key(k).ljust(width)} = {hcl(v)}" for k, v in value.items()]
+    return "\n".join([f"{key} = {{", *entries, "}"])
 
 
 def fmt_number(value: float) -> str:
@@ -264,6 +279,12 @@ def comments(values: dict[str, Any], currency: str) -> list[tuple[tuple[str, ...
         (
             ("alert_emails",),
             "Who gets Defuse alerts (1 to 5). Billing admins also get the budget e-mails.",
+        ),
+        (
+            ("notification_channels",),
+            "Extra alert channels (Slack, Google Chat, PagerDuty...), created once in the"
+            " Cloud Monitoring console, by full name. all: every Defuse alert; kill_switch,"
+            " alerts, silence: one kind only. alert_emails still get everything.",
         ),
         (("region",), "Where the functions and the Firestore database run."),
         (("billing_account",), "Billing account paying for the project."),
@@ -299,10 +320,10 @@ def render_tfvars(values: dict[str, Any], currency: str = "") -> str:
         present = [k for k in keys if k in values]
         if present:
             lines += ["", *textwrap.wrap(comment, 86, initial_indent="# ", subsequent_indent="# ")]
-            lines += [f"{k} = {hcl(values[k])}" for k in present]
+            lines += [assignment(k, values[k]) for k in present]
     if extra := [k for k in values if k not in VARIABLES]:
         lines += ["", "# Kept from the previous file."]
-        lines += [f"{k} = {hcl(values[k])}" for k in extra]
+        lines += [assignment(k, values[k]) for k in extra]
     return "\n".join(lines) + "\n"
 
 
@@ -359,6 +380,30 @@ def parse_region(text: str) -> str:
     return region
 
 
+def parse_channel(text: str) -> str:
+    """A full notification channel name: projects/PROJECT/notificationChannels/ID."""
+    name = str(text).strip()
+    if not CHANNEL.match(name):
+        raise ValueError(
+            f"Not a channel name: {text!r} (expected projects/PROJECT/notificationChannels/ID)."
+        )
+    return name
+
+
+def parse_channel_map(value: Any) -> dict[str, list[str]]:
+    """notification_channels from terraform.tfvars: kind -> names, empty lists dropped.
+
+    Only the shape is checked: kinds and names are kept as written (OpenTofu validates
+    them), so a typo is reported by the deploy instead of being silently dropped here.
+    """
+    if not isinstance(value, dict) or not all(
+        isinstance(names, list) and all(isinstance(n, str) for n in names)
+        for names in value.values()
+    ):
+        raise ValueError("notification_channels must map a kind to a list of channel names.")
+    return {str(kind): list(names) for kind, names in value.items() if names}
+
+
 def parse_choice(options: dict[str, str]) -> Callable[[str], str]:
     def parse(text: str) -> str:
         value = str(text).strip().upper()
@@ -402,6 +447,7 @@ def prefill_from(existing: dict[str, Any]) -> dict[str, Any]:
         "api_calls_window_hours": parse_hours,
         "api_calls_action": parse_guard_action,
         "unpriced_action": parse_guard_action,
+        "notification_channels": parse_channel_map,
     }
     found: dict[str, Any] = {}
     for key, check in checks.items():
@@ -435,6 +481,9 @@ class Settings:
     api_calls_action: str = "ALERT"
     unpriced_action: str = "ALERT"
     ai_review: bool = False
+    # kind (all, kill_switch, alerts, silence) -> channel names. The installer asks for
+    # "all" only; the other kinds are kept as they were in the previous file.
+    notification_channels: dict[str, list[str]] = field(default_factory=dict)
     # Not asked (billing_account, anti_burst_enabled, variables added by hand):
     # written back as they were.
     kept: dict[str, Any] = field(default_factory=dict)
@@ -450,6 +499,8 @@ def tfvars_values(settings: Settings) -> dict[str, Any]:
         "region": settings.region,
         **{k: v for k, v in settings.kept.items() if k in NOT_ASKED},
     }
+    if channels := {k: list(v) for k, v in settings.notification_channels.items() if v}:
+        values["notification_channels"] = channels
     if settings.rolling_limit is not None:
         values["anti_burst_rolling_limit"] = settings.rolling_limit
         values["anti_burst_rolling_hours"] = settings.rolling_hours
@@ -598,6 +649,33 @@ def currency_of(session: Session, account_name: str) -> str:
     return str(call(session, "GET", f"{CLOUD_BILLING}/{account_name}").get("currencyCode", ""))
 
 
+def list_channels(session: Session, project: str) -> dict[str, str]:
+    """The project's notification channels: name -> "Display name (type)".
+
+    Defuse's own e-mail channels (user label app=defuse) are left out: they already get
+    every alert.
+    """
+    url = f"{MONITORING}/projects/{project}/notificationChannels"
+    channels: dict[str, str] = {}
+    params = {"pageSize": "200"}
+    for _ in range(10):  # 2,000 channels is plenty for a prompt
+        page = call(session, "GET", url, params=params)
+        for channel in page.get("notificationChannels", []):
+            name = str(channel.get("name", ""))
+            if not CHANNEL.match(name) or (channel.get("userLabels") or {}).get("app") == "defuse":
+                continue
+            display = str(channel.get("displayName") or name.rsplit("/", 1)[1])
+            channels[name] = f"{display} ({channel.get('type') or 'unknown type'})"
+        if not page.get("nextPageToken"):
+            break
+        params["pageToken"] = str(page["nextPageToken"])
+    return channels
+
+
+def channels_console(project: str) -> str:
+    return f"https://console.cloud.google.com/monitoring/alerting/notifications?project={project}"
+
+
 def no_billing_message(project: str) -> str:
     return (
         f"[bold]Billing is not enabled on {project}.[/]\n\n"
@@ -736,6 +814,8 @@ class Env:
 class Installer:
     def __init__(self, args: argparse.Namespace, env: Env) -> None:
         self.args, self.env = args, env
+        # Channel name -> "Display name (type)", for the summary (when they could be listed).
+        self.channel_labels: dict[str, str] = {}
 
     def confirm(self, message: str, default: bool = True) -> bool:
         if self.args.yes:
@@ -884,6 +964,8 @@ class Installer:
         kept: dict[str, Any],
         billing: Billing,
         account: str,
+        *,
+        session: Session,
     ) -> Settings:
         args, prompter, missing = self.args, self.env.prompter, list[str]()
         currency = billing.currency or "billing currency"
@@ -940,6 +1022,7 @@ class Installer:
         rolling_limit, rolling_hours = self.ask_rolling(prefill, budget, currency, text)
         calls_limit, calls_hours, calls_action = self.ask_api_calls(prefill, action, text)
         unpriced_action = self.ask_unpriced(prefill, action)
+        channels = self.ask_channels(prefill, session, project)
         ai_review = self.ask_ai_review(prefill)
         return Settings(
             project_id=project,
@@ -954,6 +1037,7 @@ class Installer:
             api_calls_action=calls_action,
             unpriced_action=unpriced_action,
             ai_review=ai_review,
+            notification_channels=channels,
             kept=kept,
         )
 
@@ -1081,6 +1165,86 @@ class Installer:
         }
         return self.env.prompter.select("When Defuse sees usage it cannot price:", choices, current)
 
+    def ask_channels(
+        self, prefill: dict[str, Any], session: Session, project: str
+    ) -> dict[str, list[str]]:
+        """notification_channels: the question sets "all", the other kinds are kept."""
+        channels: dict[str, list[str]] = dict(prefill.get("notification_channels", {}))
+        current = channels.pop("all", [])
+        if self.args.notification_channel is not None:
+            flag = self.args.notification_channel
+            current = [] if flag == OFF else [flag]
+        elif self.env.interactive:
+            current = self.pick_channel(session, project, current)
+        return {"all": current, **channels} if current else channels
+
+    def listed_channels(self, session: Session, project: str) -> dict[str, str]:
+        """list_channels(), or {} (and a note) when it fails: listing is only a help."""
+        try:
+            return list_channels(session, project)
+        except ApiError as exc:
+            if exc.service_disabled:
+                reason = "the Cloud Monitoring API is not enabled yet, the deploy enables it"
+            else:
+                reason = escape(exc.message)
+            console.print(f"[dim]Could not list the notification channels ({reason}).[/]")
+        except Exception as exc:
+            console.print(f"[dim]Could not list the notification channels ({escape(str(exc))}).[/]")
+        return {}
+
+    def pick_channel(self, session: Session, project: str, current: list[str]) -> list[str]:
+        """The channels for every alert: one listed, one typed, none, or the current ones."""
+        console.print(
+            "\n[bold]Notification channel[/] (recommended): e-mails get filtered or lost, and"
+            " some Defuse alerts must not be missed (the kill switch acted, Defuse stopped"
+            " watching). A channel just for Defuse, such as a dedicated Slack channel, gets"
+            " every alert as well as the e-mails. Create it once in the console (Slack, Google"
+            f" Chat, PagerDuty, webhook...), then pick it here:\n{channels_console(project)}"
+        )
+        listed = self.listed_channels(session, project)
+        # The file may spell the project as an id where the API answers its number: the
+        # same channel id is the same channel, and keeps the file's spelling.
+        for name in current:
+            same = [n for n in listed if n.rsplit("/", 1)[1] == name.rsplit("/", 1)[1]]
+            if same and name not in listed:
+                listed[name] = listed.pop(same[0])
+        self.channel_labels.update(listed)
+
+        typed, none = "Enter a channel name", "None (e-mail only)"
+        options: dict[str, list[str]] = {}  # label shown -> channels
+        descriptions: dict[str, str] = {}
+        if len(current) > 1:
+            label = f"Keep the current {len(current)} channels"
+            options[label], descriptions[label] = current, ", ".join(current)
+        elif current and current[0] not in listed:
+            label = f"{current[0]} (current)"
+            options[label], descriptions[label] = current, "set in deploy/terraform.tfvars"
+        for name, shown in listed.items():
+            # Two channels with the same display name and type: the id tells them apart.
+            label = f"{shown} {name.rsplit('/', 1)[1]}" if shown in options else shown
+            options[label], descriptions[label] = [name], name
+        descriptions[typed] = "projects/PROJECT/notificationChannels/ID"
+        descriptions[none] = "alerts go to the alert e-mails only"
+        default = next((label for label, names in options.items() if names == current), none)
+        picked = self.env.prompter.select(
+            "Where else should Defuse alerts go?", descriptions, default
+        )
+        if picked == none:
+            return []
+        if picked != typed:
+            return options[picked]
+        suggestion = (
+            current[0] if len(current) == 1 else f"projects/{project}/notificationChannels/"
+        )
+        name = parse_channel(
+            self.env.prompter.text(
+                "Channel name (projects/PROJECT/notificationChannels/ID):",
+                suggestion,
+                validator(parse_channel),
+            )
+        )
+        return [name]
+
     def ask_ai_review(self, prefill: dict[str, Any]) -> bool:
         current: bool = prefill.get("ai_review_enabled", DEFAULTS["ai_review_enabled"])
         if self.args.ai_review is not None:
@@ -1130,7 +1294,16 @@ class Installer:
         return 0
 
 
-def summary(settings: Settings, billing: Billing) -> Panel:
+def channels_row(settings: Settings, labels: dict[str, str]) -> str:
+    """The "all" channels by display name when known; other kinds only mentioned."""
+    channels = settings.notification_channels
+    shown = ", ".join(escape(labels.get(c, c)) for c in channels.get("all", []))
+    if others := [kind for kind, names in channels.items() if kind != "all" and names]:
+        return (shown or "[dim]e-mail only[/]") + f" (+ channels for {', '.join(others)})"
+    return shown or "[dim]e-mail only[/]"
+
+
+def summary(settings: Settings, billing: Billing, labels: dict[str, str] | None = None) -> Panel:
     currency = billing.currency or "(billing account currency)"
 
     def money(value: float) -> str:
@@ -1146,6 +1319,7 @@ def summary(settings: Settings, billing: Billing) -> Panel:
             f"[{action_style}]{settings.action}[/]: {ACTIONS[settings.action]}",
         ),
         ("Alerts to", escape(", ".join(settings.alert_emails))),
+        ("Notification channel", channels_row(settings, labels or {})),
         ("Region", settings.region),
         (
             "Rolling window",
@@ -1218,11 +1392,13 @@ def install(args: argparse.Namespace, env: Env) -> int:
     installer.guard_project_switch(project)
 
     console.rule(f"Pre-flight on {project}", align="left")
-    billing = installer.preflight(env.make_session(credentials, project), project)
+    session = env.make_session(credentials, project)
+    billing = installer.preflight(session, project)
 
     console.rule("Settings", align="left")
-    settings = installer.gather(project, prefill, kept_from(existing, project), billing, account)
-    console.print(summary(settings, billing))
+    kept = kept_from(existing, project)
+    settings = installer.gather(project, prefill, kept, billing, account, session=session)
+    console.print(summary(settings, billing, installer.channel_labels))
     installer.write(render_tfvars(tfvars_values(settings), billing.currency))
     if args.no_apply:
         console.print("Deploy it whenever you are ready: [bold]mise run deploy[/]")
@@ -1267,6 +1443,11 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     add("--api-calls-window-hours", type=flag(parse_hours), help="default 1")
     add("--api-calls-action", type=flag(parse_guard_action), help="ALERT (default) or KILL")
     add("--unpriced-action", type=flag(parse_guard_action), help="ALERT (default) or KILL")
+    add(
+        "--notification-channel",
+        type=flag(parse_channel, can_be_off=True),
+        help="projects/P/notificationChannels/ID getting every alert, or off (e-mail only)",
+    )
     add("--ai-review", choices=["on", "off"], help="daily review by Gemini (default off)")
     add("--yes", "-y", action="store_true", help="skip confirmations (and OpenTofu's)")
     add("--no-apply", action="store_true", help="only write deploy/terraform.tfvars")

@@ -37,7 +37,7 @@ Never edit, commit or print `deploy/terraform.tfvars` (project id, e-mails) or `
 
 ## Changing the code
 
-- `mise run check` must pass: format, lint, mypy strict, tests, `src/requirements.txt` sync, `tofu fmt` and `tofu validate`, in parallel. After changing runtime dependencies, run `mise run lock`. `mise run check --fix` formats.
+- `mise run check` must pass: format, lint, mypy strict, tests, `src/requirements.txt` sync, `tofu fmt`, `tofu validate` and the module tests (`tests/tofu`, mocked providers, also run with Terraform in CI), in parallel. After changing runtime dependencies, run `mise run lock`. `mise run check --fix` formats.
 - Tests never call Google Cloud: clients are faked. Pricing rules run on a real catalog extract (`tests/fixtures/catalog_sample.json`).
 - Layout: `src/main.py` (entry points), `src/defuse/` (logic), `*.tf` at the root (the module, published as `leo-kling/defuse/google`), `deploy/` (calls the module), `tools/` (install, check, stress; not deployed).
 - Design rules:

@@ -32,7 +32,7 @@ A rewrite from scratch, and a new name. Tested end to end on five new projects: 
 - `mise run login`: one browser login for gcloud and OpenTofu.
 - `mise run check`: every check in parallel on a live board, in a few seconds (`--fix` formats).
 - `mise run stress`: generates a little real paid usage on the watched services, in parallel, to test Defuse on a sandbox project. It shows the estimated cost and asks for confirmation first.
-- CI: format, lint, types, tests, `tofu validate`.
+- CI: format, lint, types and tests, and the module formatted, validated and tested (`tests/tofu`, mocked providers) with both OpenTofu and Terraform.
 - `AGENTS.md`: instructions for AI coding agents, to help a user run Defuse safely or to change the code.
 
 ### Fixed

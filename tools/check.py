@@ -8,6 +8,7 @@ Rows (all independent, so all run at once):
   requirements  src/requirements.txt matches uv.lock
   tofu fmt      tofu fmt -check                (--fix: tofu fmt)
   tofu module   tofu init + validate of the module (repository root)
+  tofu test     tofu test of the module (tests/tofu, mocked providers)
   tofu deploy   tofu init + validate in deploy/
 
 Logs of the last run (gitignored): .logs/check/<row>.log. Without a terminal
@@ -19,6 +20,7 @@ Usage: mise run check [--fix]
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -38,12 +40,19 @@ PY = ["src", "tests", "tools"]
 EXPORT = "uv export --frozen --no-dev --no-emit-project --no-header -q"
 # "===== 2 failed, 88 passed in 0.31s =====" (or "90 passed in 0.25s" with -q).
 PYTEST_SUMMARY = re.compile(r"(?:(\d+) failed, )?(\d+) passed")
+# "Success! 37 passed, 0 failed." / "Failure! 36 passed, 1 failed."
+TOFU_TEST_SUMMARY = re.compile(r"(\d+) passed, (\d+) failed")
+# "tofu test" runs at the root alongside "tofu module": its own data dir
+# (providers) and a read-only lock file, so the two inits never write the same
+# files. Under .logs/, which is gitignored.
+TOFU_TEST_DATA = ".logs/check/tofu-test-data"
 
 
 @dataclass
 class Row:
     name: str
     commands: list[list[str]]  # run in order, the first failure stops the row
+    env: dict[str, str] = field(default_factory=dict)  # added to the environment
     state: str = "pending"  # pending | running | passed | failed
     detail: str = ""
     started: float | None = None
@@ -79,9 +88,25 @@ def rows(fix: bool) -> list[Row]:
             [
                 ["tofu", "fmt", *([] if fix else ["-check"]), "."],
                 ["tofu", "fmt", *([] if fix else ["-check"]), "-recursive", "deploy"],
+                ["tofu", "fmt", *([] if fix else ["-check"]), "-recursive", "tests/tofu"],
             ],
         ),
         Row("tofu module", tofu(".")),
+        Row(
+            "tofu test",
+            [
+                [
+                    "tofu",
+                    "init",
+                    "-backend=false",
+                    "-input=false",
+                    "-lockfile=readonly",
+                    "-no-color",
+                ],
+                ["tofu", "test", "-test-directory=tests/tofu", "-no-color"],
+            ],
+            env={"TF_DATA_DIR": TOFU_TEST_DATA},
+        ),
         Row("tofu deploy", tofu("deploy")),
     ]
 
@@ -90,11 +115,17 @@ def run(row: Row) -> None:
     row.started, row.state = time.monotonic(), "running"
     with row.log.open("w") as log:
         for command in row.commands:
-            log.write(f"$ {' '.join(command)}\n")
+            env = "".join(f"{k}={v} " for k, v in row.env.items())
+            log.write(f"$ {env}{' '.join(command)}\n")
             log.flush()
             try:
                 result = subprocess.run(
-                    command, cwd=ROOT, capture_output=True, text=True, check=False
+                    command,
+                    cwd=ROOT,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    env={**os.environ, **row.env},
                 )
             except FileNotFoundError:
                 result = subprocess.CompletedProcess(command, 127, "", f"{command[0]}: not found\n")
@@ -105,6 +136,13 @@ def run(row: Row) -> None:
                 row.detail = (
                     f"{failed} failed / {int(failed) + int(passed)}"
                     if failed
+                    else f"{passed} tests"
+                )
+            if row.name == "tofu test" and (match := TOFU_TEST_SUMMARY.search(result.stdout)):
+                passed, failed = match.groups()
+                row.detail = (
+                    f"{failed} failed / {int(failed) + int(passed)}"
+                    if int(failed)
                     else f"{passed} tests"
                 )
             if result.returncode != 0:

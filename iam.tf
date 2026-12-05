@@ -122,11 +122,12 @@ resource "google_project_iam_member" "build_object_viewer" {
 
 # On a brand-new project, Eventarc refuses to create the budget trigger for
 # several minutes after its API is enabled ("Caller does not have required
-# permission to use project", even for an Owner). Measured: still fails
-# after 5 minutes, works after 7 to 8; Google documents "up to seven
+# permission to use project", even for an Owner). Measured: works after 7
+# to 8 minutes on one project, still failed after 9 on two others created
+# together (2026-12-05), worked before 10; Google documents "up to seven
 # minutes". Runs alongside iam_propagation, and only on the first deploy.
 resource "time_sleep" "eventarc_propagation" {
-  create_duration = "8m"
+  create_duration = "10m"
 
   depends_on = [google_project_service.this]
 }

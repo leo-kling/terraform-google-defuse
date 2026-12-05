@@ -82,7 +82,7 @@ mise install
 mise run install   # login, project, budget, action, e-mails... then deploys
 ```
 
-The installer asks five questions (project, budget, action, e-mails, region), offers the advanced settings, writes `deploy/terraform.tfvars` and deploys. The first deploy takes about 10 minutes, mostly waiting for Google to set up the new APIs. Run it again to change a setting. Prefer doing it by hand? Run `mise run login`, copy `deploy/terraform.tfvars.example` to `deploy/terraform.tfvars`, enable two APIs OpenTofu needs on a new project (`gcloud services enable cloudresourcemanager.googleapis.com cloudbilling.googleapis.com --project PROJECT`), then `mise run deploy`.
+The installer asks five questions (project, budget, action, e-mails, region), offers the advanced settings, writes `deploy/terraform.tfvars` and deploys. The first deploy takes about 12 minutes, mostly waiting for Google to set up the new APIs. Run it again to change a setting. Prefer doing it by hand? Run `mise run login`, copy `deploy/terraform.tfvars.example` to `deploy/terraform.tfvars`, enable two APIs OpenTofu needs on a new project (`gcloud services enable cloudresourcemanager.googleapis.com cloudbilling.googleapis.com --project PROJECT`), then `mise run deploy`.
 
 **Recommended:** give Defuse a channel of its own, such as a dedicated Slack channel. E-mails get filtered or lost, and some alerts must not be missed (the kill switch acted, Defuse went blind). The installer lists the project's channels; see [Slack and other channels](#slack-and-other-channels) to create one.
 

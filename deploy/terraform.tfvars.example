@@ -1,0 +1,58 @@
+# Copy to terraform.tfvars and adjust.
+
+# Project to protect (required).
+project_id = "my-project-id"
+
+# Monthly budget in the billing account currency (required).
+monthly_budget = 50
+
+# DISABLE_BILLING unlinks the billing account (resources stop, data is usually
+# kept), SHUTDOWN unlinks billing then deletes the project (recoverable for
+# 30 days), NONE only alerts.
+action = "DISABLE_BILLING"
+
+# Who gets Defuse alerts and budget e-mails (1 to 5, required). Billing admins
+# also get the budget e-mails.
+alert_emails = ["me@example.com"]
+
+# Where the functions and the Firestore database run.
+# region = "us-central1"
+
+# The billing account of the project. Read from the project when unset; if
+# set, it must be the account linked to the project.
+# billing_account = "012345-6789AB-CDEF01"
+
+# Besides the monthly budget, also cap the estimate over a rolling window,
+# e.g. no more than 5 (in your currency) in any 24 hours.
+# anti_burst_rolling_limit = 5
+# anti_burst_rolling_hours = 24
+# Turn the month-to-date estimate off (e.g. rolling window only).
+# anti_burst_monthly_percent = null
+
+# API call guard: count the successful Google API requests of the project, even on APIs
+# Defuse cannot price (Gemini API keys from AI Studio, Maps...). ALERT e-mails
+# (once a day), KILL runs the action above. Look at your usual traffic first
+# (APIs & Services dashboard); Defuse itself makes about 100 to 120 calls an hour.
+# api_calls_limit        = 100000
+# api_calls_window_hours = 1
+# api_calls_action       = "ALERT"
+
+# Usage of a watched service that Defuse cannot price (e.g. Claude on Vertex AI):
+# ALERT e-mails once a month, KILL runs the action above (even for legitimate
+# usage that is simply not priced yet).
+# unpriced_action = "ALERT"
+
+# Extra channels created in the console (Slack, Google Chat, PagerDuty...), by
+# kind of alert: all, kill_switch, alerts (warnings, errors), silence (Defuse
+# stopped running). alert_emails still get everything.
+# notification_channels = {
+#   all = ["projects/my-project-id/notificationChannels/123"]
+# }
+
+# Once a day, read the latest release number on GitHub and e-mail when a newer
+# Defuse is out (nothing is sent or installed).
+# update_check_enabled = false
+
+# Turn off the anti-burst function, and with it the API call guard, the
+# self-checks and the update notice (budget notifications only).
+# anti_burst_enabled = false

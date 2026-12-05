@@ -1,120 +1,78 @@
-# Contribution Guidelines
+# Contributing
 
-Thank you for considering contributing to this project!
+Thanks for helping! Come and discuss your idea on [Discord](https://discord.gg/SgXCAQpTxy) first: it saves everyone time.
 
-To ensure smooth collaboration, please follow these guidelines.
-
-**We recommend joining our [Discord community](https://discord.gg/SgXCAQpTxy) to discuss your contributions.**
-
-**Important Note:** You may need to generate test activities to validate your changes, which could incur costs on your GCP project. Please be aware of this before proceeding. If you're not comfortable with potential costs, consider discussing your changes on Discord first, and we will handle the testing for you.
-
-## Mandatory Steps for Contribution
-
-1. Fork the repository and create your branch from `main`
-2. Install `mise`
-3. Run `mise install` to set up the development environment
-4. Enable a virtual environment (proposed by mise or manually)
-5. Run `mise run i` to install all dependencies
-6. Make your changes in your branch
-7. Review [Generating Activities](#generating-activities) if your changes require test activities
-8. Before submitting, ensure all tests pass by running `mise format`
-9. Ensure your code achieves a PyLint rating of 10
-10. Submit a pull request with a detailed description of your changes and the problem they solve
-
-## Optional but Recommended Steps
-
-- Write tests for your changes to ensure they work as expected
-- Update documentation if your changes affect the usage or behavior of the project
-- Engage in discussions on Discord to get feedback and suggestions from the community
-- Use type hints in your Python code (not strictly required, but highly appreciated)
-
-We appreciate your efforts to improve the project and look forward to reviewing your contributions!
-
-## Adding a New Anti-Burst Object
-
-ℹ️ **The term “Monitored Services” may be a slight misuse, as we monitor SKUs that are children of a “service.” This might be renamed later, but keep this in mind to avoid confusion.**
-
-The project is designed to be extensible, and we’re especially interested in new **Anti-Burst Objects** that expand its capabilities. You don’t need to be a programmer to contribute here, as long as you can find the right metrics and pricing information to create a new object.
-
-The goal is to create a combination of:
-- Parent SKU
-- SKU
-- Related Metrics
-
-This combination links metrics to their pricing and provides a complete picture of resource costs using Cloud Monitoring metrics, with billing estimates available in under 5 minutes.
-
-Monitored Services objects are defined in `src/objects/monitored_services.py`. -> Understand the principle.
-
-The Monitored Services list is available in `src/config/monitored_services_list.py`. -> Add new services here.
-
-
-**References:**
-- [Google Cloud SKU Documentation](https://cloud.google.com/skus)
-- [Google Cloud Metrics List](https://cloud.google.com/monitoring/api/metrics_gcp)
-
-Once you're comfortable with the functionality, feel free to add an Anti-Burst Object in `src/config/monitored_services.py`.
-
-## Generating Activities
-
-**Warning:** This may incur costs on your GCP project.
-
-### Generating All Activities
-
-To generate all activities, run the following command:
+## Setup
 
 ```bash
-mise generate_activities
+mise install      # Python, uv, OpenTofu and gcloud, at the versions the project uses
+uv sync           # Python dependencies, including ruff, mypy and pytest
+mise run check    # everything CI checks, in parallel
 ```
 
-### Generating Specific Activities
+Your gcloud default project points elsewhere? Copy `.env.example` to `.env` (gitignored): mise loads it in this folder only, and gcloud then uses your test project without touching your global configuration.
 
-#### Firestore
+## Tools
 
-Generate the following activities:
-- Firestore Read Activities
-- Firestore Write Activities
-- Firestore Delete Activities
-- Firestore TTL Delete Activities (after 24 hours)
+| Tool | What it does here |
+|---|---|
+| [mise](https://mise.jdx.dev) | Installs the tools and runs the project tasks (`mise run <task>`) |
+| [uv](https://docs.astral.sh/uv/) | Python dependencies and virtual environment |
+| [ruff](https://docs.astral.sh/ruff/) | Formatting and linting |
+| [mypy](https://mypy-lang.org) | Type checking (strict) |
+| [pytest](https://pytest.org) | Tests. They never call Google Cloud: clients are faked, and catalog rules run on a real catalog extract (`tests/fixtures/catalog_sample.json`) |
+| [OpenTofu](https://opentofu.org) | Deploys Defuse (the repository root is the module, `deploy/` calls it). The module also works with Terraform |
+| [gcloud](https://cloud.google.com/sdk) | Google Cloud login |
 
-```bash
-mise generate_firestore_activities
+## Tasks
+
+| Task | |
+|---|---|
+| `mise run setup` | Guided install or update (`mise run setup -- --help` lists the flags, to script it) |
+| `mise run check` | Format, lint, types, tests, `src/requirements.txt` sync and OpenTofu checks (including the module tests in `tests/tofu`), in parallel. `--fix` formats the code |
+| `mise run login` | Log in to Google Cloud (gcloud and OpenTofu) |
+| `mise run deploy` / `destroy` | Deploy or remove Defuse, using `deploy/terraform.tfvars` |
+| `mise run stress` | Generate real, small, paid usage on a test project (see below) |
+| `mise run update` | Check out the latest release and deploy it (asks first) |
+| `mise run lock` | Upgrade the Python dependencies and the OpenTofu providers (deploys never upgrade them on their own) |
+
+## Layout
+
+```
+src/main.py      entry points of the two Cloud Run functions
+src/defuse/      kill switch, anti-burst, self-checks (health.py), pricing, Firestore state
+*.tf             the OpenTofu/Terraform module (everything that gets deployed)
+deploy/          minimal config calling the module
+tools/           install, update, check and stress scripts; gcp.py shared helpers, tfvars.py the
+                 terraform.tfvars format (not deployed)
+tests/           pytest; tests/tofu: module tests (mocked providers)
 ```
 
-#### BigQuery
+## Watching a new service
 
-Run a BigQuery SELECT query on public datasets to generate activities (Billed Scanned Bytes):
+Add a `Family`, with a unique `name`, to [`src/defuse/families.py`](src/defuse/families.py):
 
-```bash
-mise generate_bigquery_activities
-```
+1. **`service_id`**: the service in the [SKU catalog](https://cloud.google.com/skus).
+2. **`matches`**: which SKU descriptions belong to it. Keep it strict: discounted modes (batch, committed use...) must not match.
+3. **`metric`** (+ `metric_filter`, `group_by`): the [Cloud Monitoring metric](https://cloud.google.com/monitoring/api/metrics_gcp) counting the same unit as the SKU.
+4. **`candidates`** (optional): narrows the SKUs for one usage series from its labels (location, model...). By default the most expensive matching SKU prices the usage.
 
-#### Gemini
+Then add a test in `tests/test_pricing_families.py`, with the real SKUs you rely on added to the catalog fixture.
 
-List all Gemini models and perform a prediction request to each of them (Token input/output):
+## Testing on a real project
 
-```bash
-mise generate_gemini_activities
-```
+Use a sandbox project with a small budget and `action = "NONE"`, then:
 
-## Explore Anti Burst Objects
+1. `mise run deploy`
+2. `mise run stress` generates a little real usage (Firestore, BigQuery, Gemini) in parallel. It shows the estimated cost and asks you to confirm first.
+3. A few minutes later, Defuse's estimate shows that usage in the `defuse-anti-burst` logs. Set a tiny `anti_burst_rolling_limit` to see it fire.
 
-There is a script to help debug Cloud Billing and Cloud Monitoring data discrepancies:
+## Pull requests
 
-```bash
-mise test_objects
-```
+Branch from `main`, keep PRs focused, update `CHANGELOG.md`, and make sure `mise run check` passes.
 
-This will generate a `test_objects.json` at the root of the project. The file will contain detailed information about each Anti-Burst Object, including linked metrics and pricing data.
+## Releasing
 
-## Other Information
-
-### Mise Tasks
-Mise task scripts can be found in the `.mise-tasks` folder. Remember that adding new tasks may require running:
-
-```bash
-find .mise-tasks -type f -exec chmod +x {} \;
-```
-
-### Unit Tests
-
-If you're looking to engage in an open source project, as this one lacks unit tests, you're more than welcome to had some!
+1. Set the version in `pyproject.toml` and `src/defuse/__init__.py` (a test checks they match), and date its `CHANGELOG.md` section.
+2. Tag `main` with `vX.Y.Z` and publish a **GitHub Release** for it: installed copies read `releases/latest` for the update notice (a bare tag is not enough), and the OpenTofu and Terraform registries pick up the tag.
+3. Semantic versioning, strictly: some users take every 1.x automatically (`version = "~> 1.0"`). A minor or patch release never changes a default or breaks a configuration; anything that does is a new major version.

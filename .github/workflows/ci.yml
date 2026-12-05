@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2 # no moving major tag since v8
+      - run: uv sync --frozen
+      - run: uv run ruff format --check src tests tools
+      - run: uv run ruff check src tests tools
+      - run: uv run mypy
+      - run: uv run pytest
+      - name: src/requirements.txt matches uv.lock
+        run: uv export --frozen --no-dev --no-emit-project --no-header -q | diff - src/requirements.txt
+
+  # The module is published for both OpenTofu and Terraform: format, validate
+  # and test it with each. Tests mock every provider (no Google Cloud access).
+  module:
+    name: module (${{ matrix.tool }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        tool: [tofu, terraform]
+    steps:
+      - uses: actions/checkout@v7
+      - if: matrix.tool == 'tofu'
+        uses: opentofu/setup-opentofu@v2
+        with:
+          tofu_version: 1.13.11
+      - if: matrix.tool == 'terraform'
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: 1.17.3
+          # Plain binary, without the wrapper that captures outputs for later steps.
+          terraform_wrapper: false
+      # Terraform adds registry.terraform.io entries to .terraform.lock.hcl,
+      # which is OpenTofu's: harmless on a throwaway CI checkout.
+      - run: ${{ matrix.tool }} fmt -check . && ${{ matrix.tool }} fmt -check -recursive deploy && ${{ matrix.tool }} fmt -check -recursive tests/tofu
+      - run: ${{ matrix.tool }} init -backend=false && ${{ matrix.tool }} validate
+      - run: ${{ matrix.tool }} test -test-directory=tests/tofu
+      - run: ${{ matrix.tool }} -chdir=deploy init -backend=false && ${{ matrix.tool }} -chdir=deploy validate

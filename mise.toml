@@ -1,19 +1,48 @@
 [tools]
-docker-cli = "latest"
 gcloud = "latest"
+opentofu = "1.13"
 python = "3.14"
 uv = "latest"
 
-
 [env]
-_.source = { path = "config.sh", tools = true }
-_.python.venv = { path = ".venv", create = true, uv_create_args = ["--seed"] }
+# Optional, gitignored: local overrides such as the gcloud project (see .env.example).
+_.file = ".env"
 
+[tasks.login]
+description = "Log in to Google Cloud (gcloud and the credentials OpenTofu uses)"
+run = "gcloud auth login --update-adc"
 
-[settings]
-python.uv_venv_auto = true
+[tasks.setup]
+description = "Guided install or update of Defuse: login, APIs, questions, tfvars, deploy"
+run = "uv run python tools/install.py"
 
-[tasks.build]
-description = "Deploy NoBBomb to your GCP project"
-alias = "deploy"
-run = "bash deploy.sh"
+[tasks.update]
+description = "Update this checkout to the latest Defuse release and deploy it (asks first)"
+run = "uv run python tools/update.py"
+
+[tasks.check]
+description = "Format check, lint, types, tests and OpenTofu validation, all in parallel (--fix to format)"
+run = "uv run python tools/check.py"
+
+[tasks.stress]
+description = "Generate a little REAL paid usage (Firestore, BigQuery, Gemini) on a test project. Costs money"
+run = "uv run python tools/stress.py"
+
+[tasks.lock]
+description = "Upgrade Python dependencies (and src/requirements.txt) and OpenTofu providers"
+run = [
+  "uv lock --upgrade",
+  "uv export --frozen --no-dev --no-emit-project --no-header -q -o src/requirements.txt",
+  "tofu -chdir=deploy init -upgrade -backend=false",
+  "tofu init -upgrade -backend=false",
+]
+
+[tasks.deploy]
+description = "Deploy or update Defuse (reads deploy/terraform.tfvars)"
+dir = "deploy"
+run = ["tofu init", "tofu apply"]
+
+[tasks.destroy]
+description = "Remove Defuse from the project"
+dir = "deploy"
+run = ["tofu init", "tofu destroy"]

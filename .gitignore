@@ -1,9 +1,28 @@
-**/others
-**.env
-**__pycache__
-**.git/
-**.venv
-**.vscode
-**pytest**
-**test_objects.json
-**test_kill_switch.json
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# OpenTofu (.terraform.lock.hcl IS committed: it pins provider versions)
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+terraform.tfvars
+terraform.tfvars.bak
+*.auto.tfvars
+*.tfvars.json
+crash.log
+
+# Local only
+.logs/
+.env
+.vscode/
+.idea/
+.mise-tasks/
+.claude/
+CLAUDE.md
+.remember/

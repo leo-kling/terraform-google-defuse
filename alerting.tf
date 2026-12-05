@@ -56,9 +56,14 @@ locals {
       headline = local.readable_headline
     }
     # Every other failure has no message for the subject (it would read
-    # "(null)"): a crash, a timeout, out of memory, or a scheduler call that
-    # the function rejected or never received. The labels take few values, so
-    # this sends about one e-mail an hour, whatever the number of log lines.
+    # "(null)"): a function that cannot start, a timeout, out of memory, or a
+    # scheduler call the function rejected or never received. The labels take
+    # few values, so this sends about one e-mail an hour at most.
+    #
+    # Left out: HTTP 500, from the function (request log) or as seen by the
+    # scheduler (INTERNAL). The entry points catch every exception and log it
+    # with its message before answering 500, so the errors policy already
+    # e-mails it. Python's traceback on stderr has no severity: never matched.
     failures = {
       name     = "Defuse failure"
       severity = "ERROR"
@@ -66,17 +71,17 @@ locals {
       channels = "alerts"
       subject  = "[Defuse] A function or its scheduler failed on ${var.project_id}"
       filter = join(" OR ", [
-        "(${local.functions_logs} AND severity>=ERROR AND NOT jsonPayload.message:*)",
-        "(resource.type=\"cloud_scheduler_job\" AND resource.labels.job_id=\"${local.anti_burst_name}\" AND severity>=ERROR)",
+        "(${local.functions_logs} AND severity>=ERROR AND NOT jsonPayload.message:* AND NOT httpRequest.status=500)",
+        "(resource.type=\"cloud_scheduler_job\" AND resource.labels.job_id=\"${local.anti_burst_name}\" AND severity>=ERROR AND NOT jsonPayload.status=\"INTERNAL\")",
       ])
       labels = {
         function = "EXTRACT(resource.labels.service_name)"
         status   = "EXTRACT(jsonPayload.status)"
       }
       headline = <<-EOT
-        **A Defuse function, or the scheduler calling it, failed without a readable message**: a crash, a timeout, out of memory, or a call that never reached the function.
+        **A Defuse function, or the scheduler calling it, failed without a readable message**: a function that cannot start, a timeout, out of memory, or a call that never reached the function.
 
-        Project **${var.project_id}**. Function: `$${log.extracted_label.function}`. Scheduler status: `$${log.extracted_label.status}` (null when the line does not come from the scheduler). An "Error on ${var.project_id}" e-mail sent at the same time says what failed.
+        Project **${var.project_id}**. Function: `$${log.extracted_label.function}`. Scheduler status: `$${log.extracted_label.status}` (null when the line does not come from the scheduler).
       EOT
     }
   }

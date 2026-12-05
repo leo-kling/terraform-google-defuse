@@ -107,6 +107,9 @@ run "defaults" {
       strcontains(google_monitoring_alert_policy.defuse["errors"].conditions[0].condition_matched_log[0].filter, "AND jsonPayload.message:*")
       && strcontains(google_monitoring_alert_policy.defuse["failures"].conditions[0].condition_matched_log[0].filter, "NOT jsonPayload.message:*")
       && strcontains(google_monitoring_alert_policy.defuse["failures"].conditions[0].condition_matched_log[0].filter, "cloud_scheduler_job")
+      # A 500 is Defuse's own error, already e-mailed with its message.
+      && strcontains(google_monitoring_alert_policy.defuse["failures"].conditions[0].condition_matched_log[0].filter, "NOT httpRequest.status=500")
+      && strcontains(google_monitoring_alert_policy.defuse["failures"].conditions[0].condition_matched_log[0].filter, "NOT jsonPayload.status=\"INTERNAL\"")
       && !strcontains(google_monitoring_alert_policy.defuse["failures"].documentation[0].subject, "extracted_label")
       && !contains(keys(google_monitoring_alert_policy.defuse["failures"].conditions[0].condition_matched_log[0].label_extractors), "message")
     )

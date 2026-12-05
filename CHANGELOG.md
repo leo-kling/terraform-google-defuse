@@ -36,6 +36,7 @@ A rewrite from scratch, and a new name. Tested end to end on five new projects: 
 - `AGENTS.md`: instructions for AI coding agents, to help a user run Defuse safely or to change the code.
 
 ### Fixed
+- `mise run update` says what to do in a folder that is not a git clone of Defuse, or before any release is out, instead of "`git fetch --tags --quiet origin` failed (exit 128)".
 - `mise run setup` right after `gcloud projects create` no longer stops on "Caller does not have required permission to use project": Google refuses a new project for about 2 minutes, and the installer now waits.
 - The installer's summary shows the anti-burst's month window (what acts before the budget notification, and at what amount), the main protection, which it did not mention.
 - `mise run setup` refuses an ambiguous amount such as `1,000` or `1.000` instead of reading it as 1 (a kill switch at 1 instead of 1000). `12,5` still means 12.5.

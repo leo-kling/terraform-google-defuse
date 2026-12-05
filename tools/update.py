@@ -61,10 +61,15 @@ def update(
             "This checkout has local changes: commit or stash them first"
             " (deploy/terraform.tfvars is not tracked, it is never touched)."
         )
-    git(runner, "fetch", "--tags", "--quiet", "origin")
+    code, _ = runner(["git", "fetch", "--tags", "--quiet", "origin"], capture=True)
+    if code != 0:
+        raise UpdateError(
+            "Cannot fetch the releases from `origin`: this folder must be a git clone of"
+            f" Defuse, online. Otherwise, download the latest release: {REPOSITORY}/releases"
+        )
     latest = latest_tag(git(runner, "tag", "--list", "v*"))
     if latest is None:
-        raise UpdateError("No release tag found (vX.Y.Z).")
+        raise UpdateError(f"No Defuse release published yet: {REPOSITORY}/releases")
     tag, version = latest
     code, _ = runner(["git", "merge-base", "--is-ancestor", tag, "HEAD"], capture=True)
     if code == 0:

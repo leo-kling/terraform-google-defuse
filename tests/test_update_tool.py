@@ -67,6 +67,17 @@ def test_saying_no_changes_nothing() -> None:
     assert not any(line.startswith(("git checkout", "tofu")) for line in git.ran)
 
 
+def test_no_clone_or_no_release_says_where_to_get_one() -> None:
+    """Found on a real run: a downloaded copy has no origin, and before 1.0 nothing is out."""
+    git = FakeGit()
+    git.results["git fetch"] = (128, "")
+    with pytest.raises(UpdateError, match="must be a git clone of Defuse"):
+        update.update(args(), git, ask=lambda _q: True)
+    git = FakeGit(tags="v0.1")
+    with pytest.raises(UpdateError, match="No Defuse release published yet: https://"):
+        update.update(args(), git, ask=lambda _q: True)
+
+
 def test_local_changes_stop_before_fetching() -> None:
     git = FakeGit()
     git.results["git status"] = (0, " M variables.tf")

@@ -178,6 +178,12 @@ variable "notification_channels" {
   }
 }
 
+variable "update_check_enabled" {
+  description = "Once a day, the anti-burst function reads the latest Defuse release number on GitHub and e-mails when a newer one is out (once, then every 30 days). Nothing is sent or installed."
+  type        = bool
+  default     = true
+}
+
 variable "ai_review_enabled" {
   description = "Once a day, ask Gemini (Vertex AI, in the protected project) to review the last 8 days of usage and e-mail a warning if something looks wrong. Advice only: it never triggers the kill switch. About a cent per review. Needs anti_burst_enabled."
   type        = bool

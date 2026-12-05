@@ -11,6 +11,7 @@ from defuse.config import Action, Settings
 from defuse.kill_switch import KillSwitch
 from defuse.review import Reviewer, VertexGemini
 from defuse.state import FirestoreStore, State
+from defuse.update import check_for_update
 from defuse.usage import BILLING_TZ, UsageReader, billing_month_start
 
 log.setup()
@@ -107,4 +108,7 @@ def anti_burst(request: Any) -> tuple[dict[str, Any], int]:
             gemini=VertexGemini(settings.project_id, settings.ai_review_model),
         )
         return reviewer.run(now), 200
-    return guard.run(now), 200
+    report = guard.run(now)
+    if settings.update_check:
+        report["newer_release"] = check_for_update(settings.project_id, state, now)
+    return report, 200

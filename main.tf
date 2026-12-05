@@ -26,6 +26,7 @@ locals {
     DEFUSE_API_CALLS_WINDOW_HOURS     = tostring(var.api_calls_window_hours)
     DEFUSE_API_CALLS_ACTION           = var.api_calls_action
     DEFUSE_UNPRICED_ACTION            = var.unpriced_action
+    DEFUSE_UPDATE_CHECK               = var.update_check_enabled ? "on" : "off"
     DEFUSE_AI_REVIEW                  = local.ai_review ? "on" : "off"
     DEFUSE_AI_REVIEW_MODEL            = var.ai_review_model
     DEFUSE_FIRESTORE_DATABASE         = google_firestore_database.state.name

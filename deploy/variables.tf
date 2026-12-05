@@ -88,6 +88,12 @@ variable "notification_channels" {
   default     = {}
 }
 
+variable "update_check_enabled" {
+  description = "E-mail when a newer Defuse release is out (reads GitHub once a day, sends nothing)."
+  type        = bool
+  default     = true
+}
+
 variable "ai_review_enabled" {
   description = "Once a day, Gemini reviews the last 8 days of usage and e-mails a warning if something looks wrong. Advice only, about a cent a day."
   type        = bool

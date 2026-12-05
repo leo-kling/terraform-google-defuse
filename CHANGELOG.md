@@ -28,6 +28,7 @@ A rewrite from scratch, and a new name. Tested end to end on five new projects: 
 - Watched services: Firestore (reads, writes, deletes, TTL deletes), BigQuery on-demand queries per location, Gemini on Vertex AI (input and output tokens, thinking tokens included, every Gemini model).
 - Protect several projects with one module instance each (`for_each`).
 - `mise run install`: a guided install. It logs you in, picks the project, enables the APIs OpenTofu needs, asks for the budget, action, e-mails, region and optional features, writes `terraform.tfvars` and deploys. Run it again to change settings. Every question also has a flag (`mise run install -- --help`).
+- **Update notice and `mise run update`:** once a day, Defuse reads the latest release number on GitHub and e-mails when a newer one is out (then every 30 days), sending nothing (`update_check_enabled`). `mise run update` checks out the latest release and deploys it after confirmation; a new major version is never installed with `--yes`.
 - `mise run login`: one browser login for gcloud and OpenTofu.
 - `mise run check`: every check in parallel on a live board, in a few seconds (`--fix` formats).
 - `mise run stress`: generates a little real paid usage on the watched services, in parallel, to test Defuse on a sandbox project. It shows the estimated cost and asks for confirmation first.

@@ -54,6 +54,10 @@ alert_emails = ["me@example.com"]
 #   all = ["projects/my-project-id/notificationChannels/123"]
 # }
 
+# Once a day, read the latest release number on GitHub and e-mail when a newer
+# Defuse is out (nothing is sent or installed).
+# update_check_enabled = false
+
 # Turn off the anti-burst function, and with it the API call guard and the
 # Gemini review (budget notifications only).
 # anti_burst_enabled = false

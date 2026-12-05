@@ -13,7 +13,7 @@ Defuse is a kill switch for one Google Cloud project. When spend reaches a budge
 
 These actions cost money, cut billing or delete things. Never run them without the user's explicit approval for this specific run:
 
-- `mise run install`, `mise run deploy`, `tofu apply`: change real cloud resources.
+- `mise run install`, `mise run deploy`, `mise run update`, `tofu apply`: change real cloud resources.
 - `mise run destroy`, `tofu destroy`: remove the protection.
 - `mise run stress`: generates real, paid usage (cents, but real).
 - Setting `action = "SHUTDOWN"`: Defuse will delete the project when it fires.

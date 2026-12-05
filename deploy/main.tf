@@ -51,4 +51,6 @@ module "defuse" {
   ai_review_enabled = var.ai_review_enabled
 
   notification_channels = var.notification_channels
+
+  update_check_enabled = var.update_check_enabled
 }

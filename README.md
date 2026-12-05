@@ -133,6 +133,7 @@ Main module variables (all of them are in [`variables.tf`](variables.tf)):
 | `api_calls_window_hours` | `1` | Length of the API call window (1 to 744) |
 | `api_calls_action` | `ALERT` | `ALERT` (e-mail, once a day) or `KILL` (run `action`) |
 | `unpriced_action` | `ALERT` | Usage of a watched service that Defuse cannot price: `ALERT` (e-mail, once a month) or `KILL` (run `action`) |
+| `update_check_enabled` | `true` | E-mail when a newer Defuse release is out ([Updating](#updating)) |
 | `ai_review_enabled` | `false` | [Gemini review](#gemini-review): a daily look at the last 8 days, e-mailing a warning if something seems wrong |
 | `notification_channels` | `{}` | [Slack and other channels](#slack-and-other-channels), by kind of alert, on top of `alert_emails` |
 | `region` | `us-central1` | Where the functions and the Firestore database run |
@@ -192,6 +193,10 @@ Gemini **only advises**: it never triggers the kill switch, and if it fails, the
 Since October 2026, Google Cloud offers [spend cap budgets](https://cloud.google.com/billing/docs/how-to/budgets-spend-caps): they pause one service in one project once its estimated spend reaches a limit. Only Gemini API, Vertex AI, Cloud Run and Cloud Run functions are covered so far. Use them alongside Defuse, especially for the **Gemini API (AI Studio)**, which the anti-burst guard does not watch: they stop the faulty service only, while Defuse covers the other services and stops the whole project as a last resort.
 
 Defuse will create them for you once the Terraform/OpenTofu `google` provider supports them. That support is [in progress](https://github.com/hashicorp/terraform-provider-google/issues/28575). Until then, set them up in the console (Billing > Budgets & alerts).
+
+## Updating
+
+Once a day, Defuse reads the latest release number on GitHub and e-mails you when a newer one is out (then every 30 days until you update). It sends nothing and installs nothing: you choose when to update. Installed with `mise run install`? Run `mise run update`: it checks out the latest release, shows what changed, and deploys after you confirm. Using the module in your own code? Raise its `version`, or let `~> 1.0` pick it up. Turn the e-mail off with `update_check_enabled = false`.
 
 ## Cost
 

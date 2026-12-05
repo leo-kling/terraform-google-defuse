@@ -33,6 +33,7 @@ Your gcloud default project points elsewhere? Copy `.env.example` to `.env` (git
 | `mise run login` | Log in to Google Cloud (gcloud and OpenTofu) |
 | `mise run deploy` / `destroy` | Deploy or remove Defuse, using `deploy/terraform.tfvars` |
 | `mise run stress` | Generate real, small, paid usage on a test project (see below) |
+| `mise run update` | Check out the latest release and deploy it (asks first) |
 | `mise run lock` | Upgrade the Python dependencies and the OpenTofu providers (deploys never upgrade them on their own) |
 
 ## Layout
@@ -68,3 +69,9 @@ Use a sandbox project with a small budget and `action = "NONE"`, then:
 ## Pull requests
 
 Branch from `main`, keep PRs focused, update `CHANGELOG.md`, and make sure `mise run check` passes.
+
+## Releasing
+
+1. Set the version in `pyproject.toml` and `src/defuse/__init__.py` (a test checks they match), and date its `CHANGELOG.md` section.
+2. Tag `main` with `vX.Y.Z` and publish a **GitHub Release** for it: installed copies read `releases/latest` for the update notice (a bare tag is not enough), and the OpenTofu and Terraform registries pick up the tag.
+3. Semantic versioning, strictly: users take every 1.x automatically (`version = "~> 1.0"`). A minor or patch release never changes a default or breaks a configuration; anything that does is a new major version.

@@ -1,7 +1,7 @@
 [project]
 name = "defuse"
 version = "1.0.0"
-description = "GCP billing kill switch and anti-burst guard."
+description = "Billing kill switch and anti-burst guard for Google Cloud projects."
 license = "MIT"
 requires-python = ">=3.14"
 # Runtime dependencies of the Cloud Run functions. After changing them, run

@@ -16,6 +16,10 @@ run = "gcloud auth login --update-adc"
 description = "Guided install or update of Defuse: login, APIs, questions, tfvars, deploy"
 run = "uv run python tools/install.py"
 
+[tasks.update]
+description = "Update this checkout to the latest Defuse release and deploy it (asks first)"
+run = "uv run python tools/update.py"
+
 [tasks.check]
 description = "Format check, lint, types, tests and OpenTofu validation, all in parallel (--fix to format)"
 run = "uv run python tools/check.py"

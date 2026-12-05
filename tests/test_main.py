@@ -176,13 +176,23 @@ def ran(monkeypatch: pytest.MonkeyPatch, triggered: list[str]) -> list[str]:
         "Reviewer": Review,
     }.items():
         monkeypatch.setattr(main, name, cls)
+    # Never reach GitHub from tests.
+    monkeypatch.setattr(main, "check_for_update", lambda *_a, **_k: calls.append("update"))
     return calls
 
 
 def test_anti_burst_runs_the_guard_by_default(ran: list[str]) -> None:
     anti_burst(Request(None))
     anti_burst(Request({"task": "other"}))
-    assert ran == ["guard", "guard"]
+    assert ran == ["guard", "update", "guard", "update"]
+
+
+def test_anti_burst_update_check_can_be_turned_off(
+    ran: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DEFUSE_UPDATE_CHECK", "off")
+    anti_burst(Request(None))
+    assert ran == ["guard"]
 
 
 def test_anti_burst_runs_the_review_when_enabled(

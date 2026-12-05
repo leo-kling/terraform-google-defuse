@@ -42,6 +42,8 @@ class Settings:
     # Optional daily review of the usage by Gemini (advice only, never acts).
     ai_review: bool = False
     ai_review_model: str = "gemini-3.8-flash"
+    # Once a day, e-mail when a newer Defuse release is out (reads GitHub, sends nothing).
+    update_check: bool = True
     firestore_database: str = "defuse"
     catalog_refresh_hours: float = 6.0
     budget_id: str = ""  # only notifications from this budget are trusted
@@ -104,6 +106,7 @@ class Settings:
             unpriced_action=choice("DEFUSE_UNPRICED_ACTION", GuardAction, GuardAction.ALERT),
             ai_review=env.get("DEFUSE_AI_REVIEW", "").strip().lower() == "on",
             ai_review_model=env.get("DEFUSE_AI_REVIEW_MODEL", "").strip() or "gemini-3.8-flash",
+            update_check=env.get("DEFUSE_UPDATE_CHECK", "").strip().lower() != "off",
             firestore_database=env.get("DEFUSE_FIRESTORE_DATABASE", "").strip() or "defuse",
             catalog_refresh_hours=number("DEFUSE_CATALOG_REFRESH_HOURS", 6.0),
             budget_id=env.get("DEFUSE_BUDGET_ID", "").strip(),

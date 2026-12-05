@@ -97,7 +97,7 @@ class State:
 
     def should_alert(self, key: str, now: datetime, period_key: str) -> bool:
         """True once per (key, period): e.g. period_key='2026-12' -> once a month."""
-        sent = (self._store.get("alerts") or {}).get("sent", {})
+        sent = self.sent_alerts()
         if sent.get(key) == period_key:
             return False
         sent[key] = period_key

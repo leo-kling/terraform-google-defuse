@@ -1,6 +1,6 @@
 """Watched usage families: how to find their SKUs and how to measure their usage.
 
-GCP offers no link between a SKU and a Cloud Monitoring metric, so each family
+Google Cloud offers no link between a SKU and a Cloud Monitoring metric, so each family
 states it once: a catalog service + a description rule on one side, a metric on
 the other. Everything else (SKU ids, prices, new models, regions) is resolved
 automatically from the catalog on every refresh.

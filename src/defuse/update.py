@@ -13,7 +13,7 @@ from urllib.error import HTTPError
 
 from defuse import __version__, log
 from defuse.state import State
-from defuse.usage import BILLING_TZ
+from defuse.usage import billing_day
 
 REPOSITORY = "https://github.com/leo-kling/terraform-google-defuse"
 # Redirects to .../releases/tag/vX.Y.Z. Not the GitHub API: its limit of 60
@@ -57,7 +57,7 @@ def check_for_update(
     """The newer version, if any (alerted once, then every REMIND_DAYS). Never raises."""
     try:
         # Asked once a day only: the first run of the day does it.
-        if not state.should_alert("update_check", now, f"{now.astimezone(BILLING_TZ):%Y-%m-%d}"):
+        if not state.should_alert("update_check", now, billing_day(now)):
             return None
         location = fetch(LATEST) or ""
     except Exception as err:  # GitHub down, repository renamed, no network...
@@ -71,7 +71,7 @@ def check_for_update(
     try:
         first = state.should_alert(f"update:{newer}", now, reminder)
     except Exception:
-        first = True
+        first = True  # fails open: two e-mails beat none
     if first:
         log.alert(
             f"Defuse {newer} is out; {project_id} runs {current}. Update with `mise run"

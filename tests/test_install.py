@@ -10,6 +10,7 @@ import pytest
 import gcp
 import install
 from gcp import ApiError
+from tests.conftest import FakeResponse
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "deploy" / "terraform.tfvars.example"
 PROJECT = "my-sandbox-123"
@@ -41,15 +42,6 @@ def wide_console(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 # --- Fakes ------------------------------------------------------------------------------
-
-
-class FakeResponse:
-    def __init__(self, status_code: int, body: Any = None) -> None:
-        self.status_code = status_code
-        self.text = "" if body is None else json.dumps(body)
-
-    def json(self) -> Any:
-        return json.loads(self.text)
 
 
 class FakeGoogle:

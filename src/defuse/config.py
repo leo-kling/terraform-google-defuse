@@ -58,14 +58,16 @@ class Settings:
     def from_env(cls, env: dict[str, str] | None = None) -> Settings:
         env = dict(os.environ) if env is None else env
 
+        def text(name: str, default: str = "") -> str:
+            return env.get(name, "").strip() or default
+
         def required(name: str) -> str:
-            value = env.get(name, "").strip()
-            if not value:
+            if not (value := text(name)):
                 raise ValueError(f"missing environment variable {name}")
             return value
 
         def number(name: str, default: float | None = None) -> float:
-            raw = env.get(name, "").strip()
+            raw = text(name)
             if not raw:
                 if default is None:
                     raise ValueError(f"missing environment variable {name}")
@@ -85,7 +87,7 @@ class Settings:
             return None if env[name].strip().lower() in {"", "off"} else number(name)
 
         def choice[E: StrEnum](name: str, enum: type[E], default: E) -> E:
-            raw = env.get(name, "").strip().upper() or default.value
+            raw = text(name).upper() or default.value
             try:
                 return enum(raw)
             except ValueError as err:
@@ -104,10 +106,10 @@ class Settings:
             api_calls_window_hours=number("DEFUSE_API_CALLS_WINDOW_HOURS", 1.0),
             api_calls_action=choice("DEFUSE_API_CALLS_ACTION", GuardAction, GuardAction.ALERT),
             unpriced_action=choice("DEFUSE_UNPRICED_ACTION", GuardAction, GuardAction.ALERT),
-            ai_review=env.get("DEFUSE_AI_REVIEW", "").strip().lower() == "on",
-            ai_review_model=env.get("DEFUSE_AI_REVIEW_MODEL", "").strip() or "gemini-3.8-flash",
-            update_check=env.get("DEFUSE_UPDATE_CHECK", "").strip().lower() != "off",
-            firestore_database=env.get("DEFUSE_FIRESTORE_DATABASE", "").strip() or "defuse",
+            ai_review=text("DEFUSE_AI_REVIEW").lower() == "on",
+            ai_review_model=text("DEFUSE_AI_REVIEW_MODEL", "gemini-3.8-flash"),
+            update_check=text("DEFUSE_UPDATE_CHECK").lower() != "off",
+            firestore_database=text("DEFUSE_FIRESTORE_DATABASE", "defuse"),
             catalog_refresh_hours=number("DEFUSE_CATALOG_REFRESH_HOURS", 6.0),
-            budget_id=env.get("DEFUSE_BUDGET_ID", "").strip(),
+            budget_id=text("DEFUSE_BUDGET_ID"),
         )

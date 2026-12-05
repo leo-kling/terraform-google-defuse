@@ -78,6 +78,15 @@ resource "google_project_iam_member" "runtime_datastore_user" {
   }
 }
 
+# Call Gemini on Vertex AI for the optional daily review.
+resource "google_project_iam_member" "runtime_ai_user" {
+  count = local.ai_review ? 1 : 0
+
+  project = var.project_id
+  role    = "roles/aiplatform.user"
+  member  = google_service_account.runtime.member
+}
+
 # Invocation rights are granted per Cloud Run service (in functions.tf), never
 # project-wide, so the SA cannot call unrelated services.
 
@@ -108,15 +117,6 @@ resource "google_project_iam_member" "build_artifact_writer" {
   member  = google_service_account.build.member
 }
 
-# Call Gemini on Vertex AI for the optional daily review.
-resource "google_project_iam_member" "runtime_ai_user" {
-  count = local.ai_review ? 1 : 0
-
-  project = var.project_id
-  role    = "roles/aiplatform.user"
-  member  = google_service_account.runtime.member
-}
-
 # Read the source archive. Project-level because Cloud Functions copies the
 # source to its own staging bucket, whose name is not known in advance.
 resource "google_project_iam_member" "build_object_viewer" {
@@ -139,8 +139,8 @@ resource "time_sleep" "eventarc_propagation" {
 }
 
 # On a fresh project the Eventarc/Cloud Build service agents and the IAM
-# grants above often take one to two minutes to become effective. Creating the functions
-# immediately fails the first deploy with permission errors.
+# grants above often take one to two minutes to become effective. Creating
+# the functions immediately fails the first deploy with permission errors.
 resource "time_sleep" "iam_propagation" {
   create_duration = "120s"
 

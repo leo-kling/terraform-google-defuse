@@ -17,9 +17,7 @@ import sys
 from collections.abc import Callable
 
 from gcp import console
-from install import Runner, run_command, tofu_commands
-
-REPOSITORY = "https://github.com/leo-kling/terraform-google-defuse"
+from install import REPOSITORY, Runner, run_command, tofu_commands
 
 TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 Version = tuple[int, int, int]
@@ -30,11 +28,8 @@ class UpdateError(Exception):
 
 
 def latest_tag(tags: str) -> tuple[str, Version] | None:
-    found = [(t, m) for t in tags.split() if (m := TAG.match(t))]
-    if not found:
-        return None
-    tag, match = max(found, key=lambda tm: tuple(map(int, tm[1].groups())))
-    return tag, (int(match[1]), int(match[2]), int(match[3]))
+    found = [(t, (int(m[1]), int(m[2]), int(m[3]))) for t in tags.split() if (m := TAG.match(t))]
+    return max(found, key=lambda found_tag: found_tag[1], default=None)
 
 
 def git(runner: Runner, *args: str) -> str:

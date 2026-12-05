@@ -2,7 +2,6 @@ import io
 import json
 import logging
 from collections.abc import Iterator
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -69,6 +68,17 @@ def _check_firestore_value(value: Any, in_array: bool = False) -> None:
             _check_firestore_value(item)
 
 
+class FakeResponse:
+    """An HTTP response: what the tools and the Gemini review read of one."""
+
+    def __init__(self, status_code: int, body: Any = None) -> None:
+        self.status_code = status_code
+        self.text = "" if body is None else json.dumps(body)
+
+    def json(self) -> Any:
+        return json.loads(self.text)
+
+
 class MemoryStore:
     """In-memory stand-in for FirestoreStore, with Firestore's value rules."""
 
@@ -91,7 +101,3 @@ class MemoryStore:
 @pytest.fixture
 def store() -> MemoryStore:
     return MemoryStore()
-
-
-def utc(text: str) -> datetime:
-    return datetime.fromisoformat(text)

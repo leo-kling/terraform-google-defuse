@@ -26,9 +26,7 @@ locals {
       ])
     }
   }
-}
 
-locals {
   # alert_emails, plus the extra channels for each kind of alert.
   channels = {
     for kind in ["kill_switch", "alerts", "silence"] : kind => distinct(concat(

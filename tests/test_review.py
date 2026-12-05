@@ -11,7 +11,7 @@ from defuse.pricing import Sku, Tier
 from defuse.review import DAYS, SCHEMA, Reviewer, VertexGemini
 from defuse.state import State
 from defuse.usage import DailySeries
-from tests.conftest import Logs, MemoryStore
+from tests.conftest import FakeResponse, Logs, MemoryStore
 
 NOW = datetime(2026, 12, 15, 12, tzinfo=UTC)
 FAMILY = Family(name="reads", service_id="SVC", matches=lambda d: d.startswith("Reads"), metric="m")
@@ -137,16 +137,6 @@ def test_unreadable_service_is_reported_to_gemini(store: MemoryStore, logs: Logs
     result = make(store, FakeGemini(), broken=True).run(NOW)
     assert result["data"]["unreadable_services"] == ["reads"]
     assert result["data"]["total_estimated_cost_per_day"] == []
-
-
-class FakeResponse:
-    def __init__(self, status_code: int, body: Any) -> None:
-        self.status_code = status_code
-        self.body = body
-        self.text = json.dumps(body)
-
-    def json(self) -> Any:
-        return self.body
 
 
 class FakeSession:

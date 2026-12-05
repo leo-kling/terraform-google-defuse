@@ -17,14 +17,11 @@ Logs of the last run (gitignored): .logs/check/<row>.log. Without a terminal
 Usage: mise run check [--fix]
 """
 
-from __future__ import annotations
-
 import argparse
 import os
 import re
 import subprocess
 import sys
-import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -57,7 +54,6 @@ class Row:
     detail: str = ""
     started: float | None = None
     ended: float | None = None
-    lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     @property
     def log(self) -> Path:
@@ -70,6 +66,8 @@ class Row:
 
 
 def rows(fix: bool) -> list[Row]:
+    tofu_fmt = ["tofu", "fmt", *([] if fix else ["-check"])]
+
     def tofu(folder: str) -> list[list[str]]:
         return [
             ["tofu", f"-chdir={folder}", "init", "-backend=false", "-input=false", "-no-color"],
@@ -86,9 +84,9 @@ def rows(fix: bool) -> list[Row]:
             "tofu fmt",
             # The module's own files, then deploy/ (not -recursive at the root: .venv...).
             [
-                ["tofu", "fmt", *([] if fix else ["-check"]), "."],
-                ["tofu", "fmt", *([] if fix else ["-check"]), "-recursive", "deploy"],
-                ["tofu", "fmt", *([] if fix else ["-check"]), "-recursive", "tests/tofu"],
+                [*tofu_fmt, "."],
+                [*tofu_fmt, "-recursive", "deploy"],
+                [*tofu_fmt, "-recursive", "tests/tofu"],
             ],
         ),
         Row("tofu module", tofu(".")),
@@ -133,23 +131,19 @@ def run(row: Row) -> None:
             log.flush()
             if row.name == "tests" and (match := PYTEST_SUMMARY.search(result.stdout)):
                 failed, passed = match.groups()
-                row.detail = (
-                    f"{failed} failed / {int(failed) + int(passed)}"
-                    if failed
-                    else f"{passed} tests"
-                )
+                row.detail = _tests_detail(int(passed), int(failed or 0))
             if row.name == "tofu test" and (match := TOFU_TEST_SUMMARY.search(result.stdout)):
                 passed, failed = match.groups()
-                row.detail = (
-                    f"{failed} failed / {int(failed) + int(passed)}"
-                    if int(failed)
-                    else f"{passed} tests"
-                )
+                row.detail = _tests_detail(int(passed), int(failed))
             if result.returncode != 0:
                 row.ended, row.state = time.monotonic(), "failed"
                 row.detail = row.detail or _last_line(result.stdout + result.stderr)
                 return
     row.ended, row.state = time.monotonic(), "passed"
+
+
+def _tests_detail(passed: int, failed: int) -> str:
+    return f"{failed} failed / {failed + passed}" if failed else f"{passed} tests"
 
 
 def _last_line(output: str) -> str:

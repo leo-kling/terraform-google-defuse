@@ -11,7 +11,7 @@ from typing import Any
 
 from defuse import log
 from defuse.families import FAMILIES, Family
-from defuse.pricing import Sku, max_cost
+from defuse.pricing import Sku, Tier, max_cost
 from defuse.state import Catalog, CatalogSnapshot, State
 
 SkuFetcher = Callable[[str, str], Iterable[Sku]]  # (service_id, currency) -> SKUs
@@ -27,6 +27,11 @@ def fetch_catalog_skus(service_id: str, currency: str) -> Iterable[Sku]:
             yield sku
 
 
+def _tiers(tiers: Iterable[Tier]) -> list[dict[str, float]]:
+    # Firestore rejects arrays nested in arrays: tiers as objects.
+    return [{"start": t.start, "price": t.unit_price} for t in tiers]
+
+
 def diff_catalogs(old: Catalog, new: Catalog) -> dict[str, list[Any]]:
     """New, removed and repriced SKUs between two snapshots."""
     old_by_id = {s.sku_id: s for skus in old.values() for s in skus}
@@ -38,9 +43,8 @@ def diff_catalogs(old: Catalog, new: Catalog) -> dict[str, list[Any]]:
             {
                 "sku": sku_id,
                 "description": sku.description,
-                # Firestore rejects arrays nested in arrays: tiers as objects.
-                "old": [{"start": t.start, "price": t.unit_price} for t in old_by_id[sku_id].tiers],
-                "new": [{"start": t.start, "price": t.unit_price} for t in sku.tiers],
+                "old": _tiers(old_by_id[sku_id].tiers),
+                "new": _tiers(sku.tiers),
             }
             for sku_id, sku in sorted(new_by_id.items())
             if sku_id in old_by_id and old_by_id[sku_id].tiers != sku.tiers
@@ -95,9 +99,8 @@ class CatalogCache:
             for name, skus in fetched.items():
                 if not skus and cached.families.get(name):
                     fetched[name] = cached.families[name]
+            self._report_changes(cached.families, fetched, now)
         fresh = CatalogSnapshot(now, self.currency, fetched)
-        if cached:
-            self._report_changes(cached.families, fresh.families, now)
         try:
             self.state.save_catalog(fresh)
         except Exception:

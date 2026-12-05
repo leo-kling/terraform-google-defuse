@@ -15,7 +15,7 @@ output "anti_burst_function_name" {
 
 output "anti_burst_function_uri" {
   description = "URI of the anti-burst function, or null when disabled."
-  value       = one(google_cloudfunctions2_function.anti_burst[*].service_config[0].uri)
+  value       = local.anti_burst_uri
 }
 
 output "service_account_email" {

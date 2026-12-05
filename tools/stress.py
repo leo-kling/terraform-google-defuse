@@ -180,11 +180,15 @@ class Job:
     ended: float | None = None
     lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
-    def success(self, cost: float, **usage: int) -> None:
+    def success(self, cost: float) -> None:
         with self.lock:
             self.done += 1
             self.consecutive = 0
             self.cost += cost
+
+    def add_usage(self, **usage: int) -> None:
+        """Bytes or tokens, for the board. Called from several threads at once."""
+        with self.lock:
             for key, value in usage.items():
                 self.usage[key] = self.usage.get(key, 0) + value
 
@@ -226,9 +230,11 @@ def explain(exc: Exception, name: str, project: str, model: str = "", database: 
     if not isinstance(exc, ApiError):
         return " ".join(f"{type(exc).__name__}: {exc}".split())[:300]
     text, status = exc.message, exc.status
-    disabled = "SERVICE_DISABLED" in exc.reasons or "has not been used in project" in text
     hints = (
-        (disabled, f"API not enabled: gcloud services enable {APIS[name]} --project {project}"),
+        (
+            exc.service_disabled,
+            f"API not enabled: gcloud services enable {APIS[name]} --project {project}",
+        ),
         (
             status == 404 and name == "gemini",
             f"model {model!r} not found or not available: pass --model (e.g. gemini-2.5-flash);"
@@ -350,8 +356,7 @@ class BigQuery:
         url = f"https://bigquery.googleapis.com/bigquery/v2/projects/{self.project}/queries"
         result = call(self.session, "POST", url, body)
         billed = int(result.get("totalBytesBilled") or 0) or BQ_MIN_BYTES
-        with job.lock:
-            job.usage["bytes"] = job.usage.get("bytes", 0) + billed
+        job.add_usage(bytes=billed)
         return bigquery_cost(billed)
 
     def run(self, job: Job, stop: threading.Event) -> None:
@@ -382,9 +387,7 @@ class Gemini:
         tokens_out = int(meta.get("candidatesTokenCount", 0)) + int(
             meta.get("thoughtsTokenCount", 0)
         )
-        with job.lock:
-            job.usage["input"] = job.usage.get("input", 0) + tokens_in
-            job.usage["output"] = job.usage.get("output", 0) + tokens_out
+        job.add_usage(input=tokens_in, output=tokens_out)
         return gemini_cost(tokens_in, tokens_out)
 
     def run(self, job: Job, stop: threading.Event) -> None:

@@ -30,7 +30,7 @@ from defuse.config import Action, GuardAction, Settings
 from defuse.families import FAMILIES, Family
 from defuse.kill_switch import KillSwitch
 from defuse.state import Catalog, State
-from defuse.usage import BILLING_TZ, UsageReader, billing_month_start
+from defuse.usage import UsageReader, billing_day, billing_month_start
 
 # Cloud Monitoring keeps usage metrics for 6 weeks.
 MAX_ROLLING_HOURS = 31 * 24
@@ -44,6 +44,11 @@ BLIND_AFTER = timedelta(hours=1)
 def money(amount: float) -> str:
     """2 decimals, or 2 significant digits below a cent (a 0.001 limit is not 0.00)."""
     return f"{amount:.2f}" if amount == 0 or abs(amount) >= 0.01 else f"{amount:.2g}"
+
+
+def _labels_key(labels: dict[str, str]) -> str:
+    """'k1=v1,k2=v2': one usage series, in alert keys."""
+    return ",".join(f"{k}={v}" for k, v in sorted(labels.items()))
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,8 +86,11 @@ class AntiBurst:
         )
 
     def run(self, now: datetime) -> dict[str, Any]:
-        cur = self.settings.currency
-        report: dict[str, Any] = {"currency": cur, "exceeded": False, "windows": []}
+        report: dict[str, Any] = {
+            "currency": self.settings.currency,
+            "exceeded": False,
+            "windows": [],
+        }
         windows = self._windows(now)
         self._check_permissions(now)
         if self.settings.api_calls_limit is not None:
@@ -97,33 +105,15 @@ class AntiBurst:
         unpriced: dict[str, dict[str, Any]] = {}
         for window in windows:
             total, lines = self._estimate(catalog, window, now, unpriced)
-            exceeded = total >= window.limit
-            report["windows"].append(
-                {
-                    "window": window.name,
-                    "start": window.start.isoformat(),
-                    "estimated_cost": round(total, 4),
-                    "limit": window.limit,
-                    "exceeded": exceeded,
-                    "lines": lines,
-                }
-            )
-            amounts = f"{money(total)} / {money(window.limit)} {cur}"
-            log.info(
-                f"Anti-burst estimate ({window.label}): {amounts}",
-                window=window.name,
-                estimated_cost=round(total, 4),
-                limit=window.limit,
-                lines=lines,
-            )
-            if exceeded:
+            report["windows"].append(self._window_report(window, total, lines))
+            if total >= window.limit:
                 report["exceeded"] = True
                 self._exceeded(window, total, now)
                 if self.settings.action is not Action.NONE:
                     return report  # billing is cut: nothing else matters
         if unpriced:
-            report["unpriced"] = list(unpriced.values())
-            report["exceeded"] |= self._unpriced(list(unpriced.values()), now)
+            report["unpriced"] = items = list(unpriced.values())
+            report["exceeded"] |= self._unpriced(items, now)
         self._canary(now)
         return report
 
@@ -155,10 +145,31 @@ class AntiBurst:
                     f"last {hours:g}h",
                     now - timedelta(hours=hours),
                     s.anti_burst_rolling_limit,
-                    f"{now.astimezone(BILLING_TZ):%Y-%m-%d}",
+                    billing_day(now),
                 )
             )
         return windows
+
+    def _window_report(
+        self, window: Window, total: float, lines: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        """Logs the estimate of one window, and returns its part of the run report."""
+        amounts = f"{money(total)} / {money(window.limit)} {self.settings.currency}"
+        log.info(
+            f"Anti-burst estimate ({window.label}): {amounts}",
+            window=window.name,
+            estimated_cost=round(total, 4),
+            limit=window.limit,
+            lines=lines,
+        )
+        return {
+            "window": window.name,
+            "start": window.start.isoformat(),
+            "estimated_cost": round(total, 4),
+            "limit": window.limit,
+            "exceeded": total >= window.limit,
+            "lines": lines,
+        }
 
     def _check_permissions(self, now: datetime) -> None:
         """A revoked role would only show when the kill switch fires: check every run."""
@@ -167,7 +178,7 @@ class AntiBurst:
         except Exception:
             log.warning("Cannot check Defuse's permissions.", exc_info=True)
             return
-        if missing and self._first("permissions", f"{now.astimezone(BILLING_TZ):%Y-%m-%d}", now):
+        if missing and self._first("permissions", billing_day(now), now):
             s = self.settings
             log.alert(
                 f"Defuse could not {s.action} {s.project_id} right now: its service account lacks"
@@ -218,7 +229,7 @@ class AntiBurst:
             killed = s.api_calls_action is GuardAction.KILL and s.action is not Action.NONE
             if killed:
                 self.kill_switch.trigger(reason)
-            elif self._first("api_calls", f"{now.astimezone(BILLING_TZ):%Y-%m-%d}", now):
+            elif self._first("api_calls", billing_day(now), now):
                 # Alert only: once a day is enough, the logs keep every run.
                 log.alert(f"Too many Google API calls on {s.project_id}: {reason}", top=top)
         return {
@@ -255,9 +266,7 @@ class AntiBurst:
                     continue
                 cost, sku = price(family, series.labels, series.total, catalog)
                 if sku is None:
-                    key = f"{family.name}:" + ",".join(
-                        f"{k}={v}" for k, v in sorted(series.labels.items())
-                    )
+                    key = f"{family.name}:{_labels_key(series.labels)}"
                     seen = unpriced.get(key, {}).get("usage", 0.0)
                     unpriced[key] = {
                         "family": family.name,
@@ -303,8 +312,7 @@ class AntiBurst:
             return True
         month = f"{billing_month_start(now):%Y-%m}"
         for item in items:
-            labels = ",".join(f"{k}={v}" for k, v in sorted(item["labels"].items()))
-            if self._first(f"unpriced:{item['family']}:{labels}", month, now):
+            if self._first(f"unpriced:{item['family']}:{_labels_key(item['labels'])}", month, now):
                 log.alert(
                     "Usage Defuse cannot price, NOT counted in the estimate:"
                     f" {item['family']} {item['labels']}",
@@ -346,7 +354,7 @@ class AntiBurst:
             return
         if now - since < BLIND_AFTER:
             return
-        if self._first(f"blind:{check}", f"{now.astimezone(BILLING_TZ):%Y-%m-%d}", now):
+        if self._first(f"blind:{check}", billing_day(now), now):
             log.alert(
                 f"Defuse is blind on {self.settings.project_id}: {what} A metric may have been"
                 " renamed, or the service account lost roles/monitoring.viewer. Check the"

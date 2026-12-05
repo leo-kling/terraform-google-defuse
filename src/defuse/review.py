@@ -156,37 +156,9 @@ class Reviewer:
 
     def collect(self, now: datetime) -> dict[str, Any]:
         s = self.settings
-        catalog = self.catalog.get(now)
-        costs: dict[str, list[float]] = {}
-        unreadable = []
-        for family in self.families:
-            try:
-                series_list = self.usage.daily(family, DAYS, now)
-            except Exception:
-                log.error(f"Cannot read daily usage for {family.name}", exc_info=True)
-                unreadable.append(family.name)
-                continue
-            per_day = [0.0] * DAYS
-            for series in series_list:
-                for day, usage in enumerate(series.days):
-                    if usage > 0:
-                        per_day[day] += price(family, series.labels, usage, catalog)[0]
-            costs[family.name] = [round(c, 4) for c in per_day]
-
-        per_api: dict[str, list[int]] = {}
-        try:
-            api_series = self.usage.daily_api_calls(DAYS, now)
-        except Exception:
-            log.error("Cannot read daily API calls", exc_info=True)
-            unreadable.append("api_calls")
-            api_series = []
-        for series in api_series:
-            api = series.labels.get("service", "unknown")
-            days = per_api.setdefault(api, [0] * DAYS)
-            for day, calls in enumerate(series.days):
-                days[day] += int(calls)
-        busiest = sorted(per_api.items(), key=lambda kv: -sum(kv[1]))[:TOP_APIS]
-
+        unreadable: list[str] = []
+        costs = self._daily_costs(now, unreadable)
+        api_calls = self._daily_api_calls(now, unreadable)
         return {
             "settings": {
                 "action": s.action.value,
@@ -205,9 +177,44 @@ class Reviewer:
                 round(sum(day), 4) for day in zip(*costs.values(), strict=True)
             ],
             "unreadable_services": unreadable,
-            "api_calls_per_day": dict(busiest),
+            "api_calls_per_day": api_calls,
             "alerts_already_sent": self._alerts(),
         }
+
+    def _daily_costs(self, now: datetime, unreadable: list[str]) -> dict[str, list[float]]:
+        """Estimated cost per family and day. Families that cannot be read go in `unreadable`."""
+        catalog = self.catalog.get(now)
+        costs: dict[str, list[float]] = {}
+        for family in self.families:
+            try:
+                series_list = self.usage.daily(family, DAYS, now)
+            except Exception:
+                log.error(f"Cannot read daily usage for {family.name}", exc_info=True)
+                unreadable.append(family.name)
+                continue
+            per_day = [0.0] * DAYS
+            for series in series_list:
+                for day, usage in enumerate(series.days):
+                    if usage > 0:
+                        per_day[day] += price(family, series.labels, usage, catalog)[0]
+            costs[family.name] = [round(c, 4) for c in per_day]
+        return costs
+
+    def _daily_api_calls(self, now: datetime, unreadable: list[str]) -> dict[str, list[int]]:
+        """API calls per day of the TOP_APIS busiest APIs (none if they cannot be read)."""
+        try:
+            api_series = self.usage.daily_api_calls(DAYS, now)
+        except Exception:
+            log.error("Cannot read daily API calls", exc_info=True)
+            unreadable.append("api_calls")
+            return {}
+        per_api: dict[str, list[int]] = {}
+        for series in api_series:
+            api = series.labels.get("service", "unknown")
+            days = per_api.setdefault(api, [0] * DAYS)
+            for day, calls in enumerate(series.days):
+                days[day] += int(calls)
+        return dict(sorted(per_api.items(), key=lambda kv: -sum(kv[1]))[:TOP_APIS])
 
     def _alerts(self) -> dict[str, str]:
         try:

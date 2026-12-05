@@ -40,6 +40,11 @@ def billing_month_start(now: datetime) -> datetime:
     return local.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
 
 
+def billing_day(now: datetime) -> str:
+    """The billing day of `now`, e.g. '2026-12-04': the period of once-a-day alerts."""
+    return f"{now.astimezone(BILLING_TZ):%Y-%m-%d}"
+
+
 def _value(point: Any) -> float:
     value = point.value
     # TypedValue is a oneof: only one of these is set.

@@ -10,16 +10,7 @@ import pytest
 
 import gcp
 import stress
-
-
-class FakeResponse:
-    def __init__(self, status_code: int, body: Any = None) -> None:
-        self.status_code = status_code
-        self.text = "" if body is None else json.dumps(body)
-
-    def json(self) -> Any:
-        return json.loads(self.text)
-
+from tests.conftest import FakeResponse
 
 Handler = Callable[[str, str, dict[str, Any]], FakeResponse]
 

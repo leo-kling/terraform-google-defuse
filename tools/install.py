@@ -41,7 +41,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, NoReturn, Protocol
 
 from rich.markup import escape
 from rich.panel import Panel
@@ -57,7 +57,8 @@ MONITORING = "https://monitoring.googleapis.com/v3"
 # OpenTofu enables every other API itself, but needs these two to plan at all:
 # reading the project (google_project_service) and its billing account.
 BOOTSTRAP_APIS = ("cloudresourcemanager.googleapis.com", "cloudbilling.googleapis.com")
-README = "https://github.com/leo-kling/terraform-google-defuse#after-the-kill-switch-fired"
+REPOSITORY = "https://github.com/leo-kling/terraform-google-defuse"
+README = f"{REPOSITORY}#after-the-kill-switch-fired"
 
 ACTIONS = {
     "DISABLE_BILLING": "unlinks the billing account: paid resources stop, data is usually kept",
@@ -390,6 +391,11 @@ def parse_channel(text: str) -> str:
     return name
 
 
+def channel_id(name: str) -> str:
+    """projects/P/notificationChannels/ID -> ID."""
+    return name.rsplit("/", 1)[1]
+
+
 def parse_channel_map(value: Any) -> dict[str, list[str]]:
     """notification_channels from terraform.tfvars: kind -> names, empty lists dropped.
 
@@ -582,7 +588,7 @@ FAILURE_HELP = [
     "You need Owner on the project, and Billing Account Administrator (or Costs Manager)"
     " on its billing account, for the budget.",
     "Credentials expired: `mise run login`, then run the installer again.",
-    "More in the README: https://github.com/leo-kling/terraform-google-defuse#readme",
+    f"More in the README: {REPOSITORY}#readme",
 ]
 
 
@@ -664,7 +670,7 @@ def list_channels(session: Session, project: str) -> dict[str, str]:
             name = str(channel.get("name", ""))
             if not CHANNEL.match(name) or (channel.get("userLabels") or {}).get("app") == "defuse":
                 continue
-            display = str(channel.get("displayName") or name.rsplit("/", 1)[1])
+            display = str(channel.get("displayName") or channel_id(name))
             channels[name] = f"{display} ({channel.get('type') or 'unknown type'})"
         if not page.get("nextPageToken"):
             break
@@ -957,6 +963,11 @@ class Installer:
             missing.append(name)
         return default
 
+    def ask_text(self, message: str, default: Any, parse: Callable[[str], Any]) -> Any:
+        """A text question whose answer `parse` validates and converts."""
+        shown = fmt_number(default) if isinstance(default, int | float) else default or ""
+        return parse(self.env.prompter.text(message, str(shown), validator(parse)))
+
     def gather(
         self,
         project: str,
@@ -967,18 +978,15 @@ class Installer:
         *,
         session: Session,
     ) -> Settings:
-        args, prompter, missing = self.args, self.env.prompter, list[str]()
+        args, prompter = self.args, self.env.prompter
+        missing: list[str] = []
         currency = billing.currency or "billing currency"
-
-        def text(message: str, default: Any, parse: Callable[[str], Any]) -> Any:
-            shown = fmt_number(default) if isinstance(default, int | float) else default or ""
-            return parse(prompter.text(message, str(shown), validator(parse)))
 
         budget = self.ask(
             args.budget,
             "--budget",
             prefill.get("monthly_budget"),
-            lambda: text(
+            lambda: self.ask_text(
                 f"Monthly budget ({currency}):", prefill.get("monthly_budget"), parse_amount
             ),
             missing,
@@ -991,7 +999,7 @@ class Installer:
             args.emails,
             "--emails",
             default_emails,
-            lambda: text(
+            lambda: self.ask_text(
                 "Alert e-mails (1 to 5, comma-separated):",
                 ", ".join(default_emails or []),
                 parse_emails,
@@ -1019,8 +1027,8 @@ class Installer:
                 f" or pass {', '.join(missing)}."
             )
 
-        rolling_limit, rolling_hours = self.ask_rolling(prefill, budget, currency, text)
-        calls_limit, calls_hours, calls_action = self.ask_api_calls(prefill, action, text)
+        rolling_limit, rolling_hours = self.ask_rolling(prefill, budget, currency)
+        calls_limit, calls_hours, calls_action = self.ask_api_calls(prefill, action)
         unpriced_action = self.ask_unpriced(prefill, action)
         channels = self.ask_channels(prefill, session, project)
         ai_review = self.ask_ai_review(prefill)
@@ -1079,11 +1087,7 @@ class Installer:
             action, default = None, "DISABLE_BILLING"
 
     def ask_rolling(
-        self,
-        prefill: dict[str, Any],
-        budget: float,
-        currency: str,
-        text: Callable[[str, Any, Callable[[str], Any]], Any],
+        self, prefill: dict[str, Any], budget: float, currency: str
     ) -> tuple[float | None, float]:
         args = self.args
         limit: float | None = prefill.get("anti_burst_rolling_limit")
@@ -1100,22 +1104,17 @@ class Installer:
                 "Also cap spend over a rolling window?", limit is not None
             ):
                 suggestion = limit if limit is not None else max(round(budget / 10, 2), 0.01)
-                limit = text(f"Rolling limit ({currency}):", suggestion, parse_amount)
+                limit = self.ask_text(f"Rolling limit ({currency}):", suggestion, parse_amount)
             else:
                 limit = None
         if limit is not None:
             if args.rolling_hours is not None:
                 hours = args.rolling_hours
             elif self.env.interactive:
-                hours = text("Rolling window length (hours):", hours, parse_hours)
+                hours = self.ask_text("Rolling window length (hours):", hours, parse_hours)
         return limit, hours
 
-    def ask_api_calls(
-        self,
-        prefill: dict[str, Any],
-        action: str,
-        text: Callable[[str, Any, Callable[[str], Any]], Any],
-    ) -> tuple[int | None, float, str]:
+    def ask_api_calls(self, prefill: dict[str, Any], action: str) -> tuple[int | None, float, str]:
         args, prompter = self.args, self.env.prompter
         limit: int | None = prefill.get("api_calls_limit")
         hours: float = prefill.get("api_calls_window_hours", DEFAULTS["api_calls_window_hours"])
@@ -1130,7 +1129,9 @@ class Installer:
                 " Defuse's own calls count too: keep the limit well above normal traffic."
             )
             if prompter.confirm("Also cap the number of Google API calls?", limit is not None):
-                limit = text("Max API calls over the window:", limit or 100_000, parse_calls)
+                limit = self.ask_text(
+                    "Max API calls over the window:", limit or 100_000, parse_calls
+                )
             else:
                 limit = None
         if limit is None:
@@ -1138,7 +1139,7 @@ class Installer:
         if args.api_calls_window_hours is not None:
             hours = args.api_calls_window_hours
         elif self.env.interactive:
-            hours = text("API call window length (hours):", hours, parse_hours)
+            hours = self.ask_text("API call window length (hours):", hours, parse_hours)
         if args.api_calls_action is not None:
             kind = args.api_calls_action
         elif self.env.interactive:
@@ -1205,7 +1206,7 @@ class Installer:
         # The file may spell the project as an id where the API answers its number: the
         # same channel id is the same channel, and keeps the file's spelling.
         for name in current:
-            same = [n for n in listed if n.rsplit("/", 1)[1] == name.rsplit("/", 1)[1]]
+            same = [n for n in listed if channel_id(n) == channel_id(name)]
             if same and name not in listed:
                 listed[name] = listed.pop(same[0])
         self.channel_labels.update(listed)
@@ -1221,7 +1222,7 @@ class Installer:
             options[label], descriptions[label] = current, "set in deploy/terraform.tfvars"
         for name, shown in listed.items():
             # Two channels with the same display name and type: the id tells them apart.
-            label = f"{shown} {name.rsplit('/', 1)[1]}" if shown in options else shown
+            label = f"{shown} {channel_id(name)}" if shown in options else shown
             options[label], descriptions[label] = [name], name
         descriptions[typed] = "projects/PROJECT/notificationChannels/ID"
         descriptions[none] = "alerts go to the alert e-mails only"
@@ -1454,7 +1455,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def _bad(what: str, value: str) -> str:
+def _bad(what: str, value: str) -> NoReturn:
     raise ValueError(f"Not a valid {what}: {value!r}.")
 
 

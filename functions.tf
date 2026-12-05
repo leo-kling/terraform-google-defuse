@@ -99,6 +99,11 @@ resource "google_cloud_run_v2_service_iam_member" "kill_switch_invoker" {
 
 # --- Anti-burst -------------------------------------------------------------
 
+locals {
+  # Called by both scheduler jobs. null when the anti-burst is disabled.
+  anti_burst_uri = one(google_cloudfunctions2_function.anti_burst[*].service_config[0].uri)
+}
+
 resource "google_cloudfunctions2_function" "anti_burst" {
   count = var.anti_burst_enabled ? 1 : 0
 
@@ -172,11 +177,11 @@ resource "google_cloud_scheduler_job" "anti_burst" {
 
   http_target {
     http_method = "POST"
-    uri         = google_cloudfunctions2_function.anti_burst[0].service_config[0].uri
+    uri         = local.anti_burst_uri
 
     oidc_token {
       service_account_email = google_service_account.runtime.email
-      audience              = google_cloudfunctions2_function.anti_burst[0].service_config[0].uri
+      audience              = local.anti_burst_uri
     }
   }
 
@@ -197,13 +202,13 @@ resource "google_cloud_scheduler_job" "ai_review" {
 
   http_target {
     http_method = "POST"
-    uri         = google_cloudfunctions2_function.anti_burst[0].service_config[0].uri
+    uri         = local.anti_burst_uri
     body        = base64encode(jsonencode({ task = "review" }))
     headers     = { "Content-Type" = "application/json" }
 
     oidc_token {
       service_account_email = google_service_account.runtime.email
-      audience              = google_cloudfunctions2_function.anti_burst[0].service_config[0].uri
+      audience              = local.anti_burst_uri
     }
   }
 

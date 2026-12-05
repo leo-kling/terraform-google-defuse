@@ -36,6 +36,7 @@ class KillSwitch:
     ) -> None:
         self.project_id = project_id
         self.action = action
+        self._name = f"projects/{project_id}"
         self._billing = billing
         self._projects = projects
 
@@ -70,10 +71,12 @@ class KillSwitch:
         if not needed:
             return []
         projects = self._projects or _projects_client()
-        granted = projects.test_iam_permissions(
-            request={"resource": f"projects/{self.project_id}", "permissions": list(needed)}
-        ).permissions
-        return [p for p in needed if p not in set(granted)]
+        granted = set(
+            projects.test_iam_permissions(
+                request={"resource": self._name, "permissions": list(needed)}
+            ).permissions
+        )
+        return [p for p in needed if p not in granted]
 
     def _disable_billing(self, reason: str) -> str:
         if not self._unlink_billing():
@@ -84,9 +87,8 @@ class KillSwitch:
     def _unlink_billing(self) -> bool:
         """Unlink the billing account. False if it was already unlinked."""
         billing = self._billing or _billing_client()
-        name = f"projects/{self.project_id}"
         try:
-            info = billing.get_project_billing_info(name=name)
+            info = billing.get_project_billing_info(name=self._name)
             if not info.billing_enabled:
                 log.info("Billing already disabled, nothing to do.")
                 return False
@@ -97,7 +99,7 @@ class KillSwitch:
 
         # An empty billing account name unlinks the project from its billing account.
         billing.update_project_billing_info(
-            name=name, project_billing_info=ProjectBillingInfo(billing_account_name="")
+            name=self._name, project_billing_info=ProjectBillingInfo(billing_account_name="")
         )
         return True
 
@@ -110,17 +112,16 @@ class KillSwitch:
             log.error("Cannot unlink billing before shutdown, shutting down anyway.", exc_info=True)
 
         projects = self._projects or _projects_client()
-        name = f"projects/{self.project_id}"
         try:
             # Do not wait for the long-running operation: this function is
             # about to be shut down with the rest of the project.
-            projects.delete_project(name=name)
+            projects.delete_project(name=self._name)
         except exceptions.FailedPrecondition:
             # Also raised when deletion is blocked (e.g. a Cloud Endpoints
             # service still exists): only "already pending" is fine.
             from google.cloud.resourcemanager_v3 import Project  # noqa: PLC0415
 
-            if projects.get_project(name=name).state != Project.State.DELETE_REQUESTED:
+            if projects.get_project(name=self._name).state != Project.State.DELETE_REQUESTED:
                 raise
             log.info("Project already pending deletion, nothing to do.")
             return "already_shut_down"

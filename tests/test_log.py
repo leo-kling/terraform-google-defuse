@@ -82,3 +82,28 @@ def test_firestore_down_alerts_once_per_period_not_every_run(logs: Logs) -> None
     assert [state.alert_once("k", now, "2026-12-15") for _ in range(3)] == [True, False, False]
     assert state.alert_once("k", now, "2026-12-16")
     assert state.alert_once("other", now, "2026-12-15")
+
+
+# As logged by a real kill without its role (2026-12-05).
+GRPC_403 = """403 User does not have permission on project to disable billing [reason: "IAM_PERMISSION_DENIED"
+domain: "cloudbilling.googleapis.com"
+metadata {
+  key: "permission"
+  value: "billing.resourceAssociations.delete"
+}
+, reason: "IAM_PERMISSION_DENIED"
+domain: "cloudbilling.googleapis.com"
+metadata {
+  key: "permission"
+  value: "resourcemanager.projects.deleteBillingAssignment"
+}
+]"""
+
+
+def test_short_error_keeps_one_line_and_names_the_permissions() -> None:
+    assert log.short_error(Exception(GRPC_403)) == (
+        "403 User does not have permission on project to disable billing (missing"
+        " billing.resourceAssociations.delete or resourcemanager.projects.deleteBillingAssignment)"
+    )
+    assert log.short_error(ValueError("bad value [x] in settings")) == "bad value [x] in settings"
+    assert log.short_error(TimeoutError()) == "TimeoutError"

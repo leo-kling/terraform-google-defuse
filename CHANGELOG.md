@@ -36,6 +36,7 @@ A rewrite from scratch, and a new name. Tested end to end on five new projects: 
 - `AGENTS.md`: instructions for AI coding agents, to help a user run Defuse safely or to change the code.
 
 ### Fixed
+- A failed kill, or a failed run, is e-mailed on one line naming the missing permission (and how to restore it), instead of Google's 12-line error details.
 - `mise run setup` applies again, every minute, while Google refuses the budget trigger of a new project ("Validation failed for trigger ... permission to use project"): the 10-minute wait was not always enough (13 to 15 minutes on four projects created together).
 - `mise run update` says what to do in a folder that is not a git clone of Defuse, or before any release is out, instead of "`git fetch --tags --quiet origin` failed (exit 128)".
 - `mise run setup` right after `gcloud projects create` no longer stops on "Caller does not have required permission to use project": Google refuses a new project for about 2 minutes, and the installer now waits.

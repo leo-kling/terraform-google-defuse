@@ -23,7 +23,7 @@ def kill_switch(cloud_event: Any) -> None:
         _kill_switch(cloud_event)
     except Exception as err:
         # Logged here so that the e-mail says what failed, then raised for the retry.
-        log.error(f"Kill switch run failed: {err}", exc_info=True)
+        log.error(f"Kill switch run failed: {log.short_error(err)}", exc_info=True)
         raise
 
 
@@ -89,7 +89,7 @@ def anti_burst(_request: Any) -> tuple[dict[str, Any], int]:
             return _anti_burst(), 200
     except Exception as err:
         # Logged here so that the e-mail says what failed.
-        log.error(f"Anti-burst run failed: {err}", exc_info=True)
+        log.error(f"Anti-burst run failed: {log.short_error(err)}", exc_info=True)
         raise
 
 

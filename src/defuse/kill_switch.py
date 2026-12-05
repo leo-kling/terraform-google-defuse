@@ -66,7 +66,12 @@ class KillSwitch:
                 if self._unlinked
                 else "Spend may continue: cut billing by hand."
             )
-            message = f"Kill switch FAILED on {self.project_id} ({self.action}): {err}. "
+            detail = log.short_error(err)
+            message = f"Kill switch FAILED on {self.project_id} ({self.action}): {detail}. "
+            if "(missing " in detail:
+                message += (
+                    "Deploy Defuse again (`mise run deploy` or `tofu apply`) to restore its roles. "
+                )
             if self._first_failure_alert():
                 log.alert(message + consequence, critical=True, reason=reason)
             else:

@@ -9,6 +9,7 @@ from defuse.config import Action
 from defuse.kill_switch import KillSwitch
 from defuse.state import State
 from tests.conftest import Logs, MemoryStore
+from tests.test_log import GRPC_403
 
 
 class FakeBilling:
@@ -105,6 +106,21 @@ def test_kill_failure_is_raised_and_a_critical_alert(logs: Logs) -> None:
     assert "Kill switch FAILED on" in alert["message"]
     assert "missing role" in alert["message"]
     assert "cut billing by hand" in alert["message"]
+
+
+def test_kill_failure_e_mail_is_one_line_naming_the_permission(logs: Logs) -> None:
+    """Seen on a real project: the gRPC details made a 12-line e-mail subject."""
+
+    class NoRole(FakeBilling):
+        def update_project_billing_info(self, *, name: str, project_billing_info: Any) -> Any:
+            raise exceptions.PermissionDenied(GRPC_403.removeprefix("403 "))
+
+    with pytest.raises(exceptions.PermissionDenied):
+        switch(Action.DISABLE_BILLING, billing=NoRole()).trigger("t")
+    [alert] = logs.alerts
+    assert "\n" not in alert["message"]
+    assert "(missing billing.resourceAssociations.delete or" in alert["message"]
+    assert "Deploy Defuse again" in alert["message"]
 
 
 def test_repeated_kill_failures_are_e_mailed_once_per_two_hours(

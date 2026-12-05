@@ -10,6 +10,7 @@ alerts are held and sent as a single line, so that none is dropped.
 
 import json
 import logging
+import re
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -35,6 +36,27 @@ class _JsonFormatter(logging.Formatter):
         if record.exc_info:
             entry["exception"] = self.formatException(record.exc_info)
         return json.dumps(entry, default=str)
+
+
+_PERMISSION = re.compile(r'key: "permission"\s+value: "([^"]+)"')
+
+
+def short_error(err: BaseException) -> str:
+    """One line for an e-mail subject.
+
+    Google's gRPC errors read "403 Message [reason: ... metadata { ... }]" over a dozen
+    lines: keep the message, and name the missing permissions, if any. The log line
+    keeps the whole error (exc_info).
+    """
+    text = str(err)
+    head, _, details = text.partition(" [")
+    if "\n" not in details:  # a "[" in a one-line message is part of it
+        head = text
+    head = " ".join(head.split())
+    missing = list(dict.fromkeys(_PERMISSION.findall(text)))
+    if missing:
+        head += f" (missing {' or '.join(missing)})"
+    return head or type(err).__name__
 
 
 def setup() -> None:

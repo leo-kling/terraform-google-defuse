@@ -166,7 +166,7 @@ You get an e-mail when:
 
 Google also e-mails at 50%, 90% and 100% of the budget, and when its forecast for the month reaches 100%.
 
-The subject says what happened. Alerts raised by the same run arrive as one e-mail. A failure that repeats is e-mailed at most once an hour (a failing kill: once every two hours), because Cloud Monitoring sends at most 20 notifications a day per kind of alert. Price changes are not e-mailed: the estimate uses the new prices right away, and the changes are logged and kept in Firestore (`sku_changes`).
+The subject says what happened, except for a failure that left no message (a crash, a timeout, a scheduler call the function never received): its e-mail says where to look. Alerts raised by the same run arrive as one e-mail. A failure that repeats is e-mailed at most once an hour (a failing kill: once every two hours), because Cloud Monitoring sends at most 20 notifications a day per kind of alert. Price changes are not e-mailed: the estimate uses the new prices right away, and the changes are logged and kept in Firestore (`sku_changes`).
 
 ### Slack and other channels
 

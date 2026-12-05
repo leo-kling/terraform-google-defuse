@@ -4,12 +4,24 @@ locals {
     "resource.labels.service_name=(\"${local.kill_switch_name}\" OR \"${local.anti_burst_name}\")",
   ])
 
-  # Three policies, because Cloud Monitoring limits each log-based policy: 2
-  # new alerts a minute, 20 notifications a day, and one notification per
-  # `period` for the same message. A routine error must never use up what the
-  # e-mail saying the kill switch acted needs. One run's alerts arrive as one
-  # log line (log.batched_alerts), so a run never opens more than one.
+  # Separate policies, because Cloud Monitoring limits each log-based policy:
+  # 2 new alerts a minute, 20 notifications a day, and one notification per
+  # `period` for the same label values. A routine error must never use up what
+  # the e-mail saying the kill switch acted needs. One run's alerts arrive as
+  # one log line (log.batched_alerts), so a run never opens more than one.
   # https://cloud.google.com/monitoring/quotas#log-based-alerting
+  readable_labels = {
+    function = "EXTRACT(resource.labels.service_name)"
+    # What Defuse saw and did, in the e-mail itself. Each distinct message
+    # is its own alert: `period` only spaces out repeats of the same one.
+    message = "EXTRACT(jsonPayload.message)"
+  }
+  readable_headline = <<-EOT
+    **$${log.extracted_label.message}**
+
+    Project **${var.project_id}**, function `$${log.extracted_label.function}`.
+  EOT
+
   alert_policies = {
     kill_switch = {
       name     = "Defuse kill switch"
@@ -18,6 +30,8 @@ locals {
       channels = "kill_switch"
       subject  = "[Defuse] $${log.extracted_label.message}"
       filter   = "${local.functions_logs} AND jsonPayload.defuse_alert=true AND severity=CRITICAL"
+      labels   = local.readable_labels
+      headline = local.readable_headline
     }
     alerts = {
       name     = "Defuse alert"
@@ -26,6 +40,8 @@ locals {
       channels = "alerts"
       subject  = "[Defuse] $${log.extracted_label.message}"
       filter   = "${local.functions_logs} AND jsonPayload.defuse_alert=true AND severity=WARNING"
+      labels   = local.readable_labels
+      headline = local.readable_headline
     }
     errors = {
       name     = "Defuse error"
@@ -34,12 +50,34 @@ locals {
       period   = "3600s"
       channels = "alerts"
       subject  = "[Defuse] Error on ${var.project_id}: $${log.extracted_label.message}"
-      # Function errors, plus scheduler failures: if the function rejects the
-      # call or never starts, only the scheduler logs it.
+      # Errors Defuse wrote itself: they have a message.
+      filter   = "${local.functions_logs} AND severity>=ERROR AND jsonPayload.message:* AND NOT jsonPayload.defuse_alert=true"
+      labels   = local.readable_labels
+      headline = local.readable_headline
+    }
+    # Every other failure has no message for the subject (it would read
+    # "(null)"): a crash, a timeout, out of memory, or a scheduler call that
+    # the function rejected or never received. The labels take few values, so
+    # this sends about one e-mail an hour, whatever the number of log lines.
+    failures = {
+      name     = "Defuse failure"
+      severity = "ERROR"
+      period   = "3600s"
+      channels = "alerts"
+      subject  = "[Defuse] A function or its scheduler failed on ${var.project_id}"
       filter = join(" OR ", [
-        "(${local.functions_logs} AND severity>=ERROR AND NOT jsonPayload.defuse_alert=true)",
+        "(${local.functions_logs} AND severity>=ERROR AND NOT jsonPayload.message:*)",
         "(resource.type=\"cloud_scheduler_job\" AND resource.labels.job_id=\"${local.anti_burst_name}\" AND severity>=ERROR)",
       ])
+      labels = {
+        function = "EXTRACT(resource.labels.service_name)"
+        status   = "EXTRACT(jsonPayload.status)"
+      }
+      headline = <<-EOT
+        **A Defuse function, or the scheduler calling it, failed without a readable message**: a crash, a timeout, out of memory, or a call that never reached the function.
+
+        Project **${var.project_id}**. Function: `$${log.extracted_label.function}`. Scheduler status: `$${log.extracted_label.status}` (null when the line does not come from the scheduler). An "Error on ${var.project_id}" e-mail sent at the same time says what failed.
+      EOT
     }
   }
 
@@ -85,13 +123,8 @@ resource "google_monitoring_alert_policy" "defuse" {
     display_name = each.value.name
 
     condition_matched_log {
-      filter = each.value.filter
-      label_extractors = {
-        function = "EXTRACT(resource.labels.service_name)"
-        # What Defuse saw and did, in the e-mail itself. Each distinct message
-        # is its own alert: `period` only spaces out repeats of the same one.
-        message = "EXTRACT(jsonPayload.message)"
-      }
+      filter           = each.value.filter
+      label_extractors = each.value.labels
     }
   }
 
@@ -107,9 +140,7 @@ resource "google_monitoring_alert_policy" "defuse" {
     mime_type = "text/markdown"
     subject   = each.value.subject
     content   = <<-EOT
-      **$${log.extracted_label.message}**
-
-      Project **${var.project_id}**, function `$${log.extracted_label.function}`.
+      ${trimspace(each.value.headline)}
 
       What to check:
       1. The details (per-SKU or per-API breakdown) are in the matching log entries: open Logs Explorer with the filter of this policy.

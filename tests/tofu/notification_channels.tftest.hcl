@@ -84,13 +84,13 @@ run "routing_by_kind" {
 
   assert {
     condition = alltrue([
-      for k in ["alerts", "errors"] :
+      for k in ["alerts", "errors", "failures"] :
       toset(google_monitoring_alert_policy.defuse[k].notification_channels) == toset(concat([for c in google_monitoring_notification_channel.email : c.name], [
         "projects/defuse-test-project/notificationChannels/slack",
         "projects/defuse-test-project/notificationChannels/chat",
       ]))
     ])
-    error_message = "The alerts and errors policies must notify the e-mails, the \"all\" channels and the alerts channels, nothing else."
+    error_message = "The alerts, errors and failures policies must notify the e-mails, the \"all\" channels and the alerts channels, nothing else."
   }
 
   assert {

@@ -84,20 +84,33 @@ run "defaults" {
   }
 
   assert {
-    condition     = keys(google_monitoring_alert_policy.defuse) == ["alerts", "errors", "kill_switch"]
-    error_message = "Three log-based alert policies are expected: kill_switch, alerts and errors."
+    condition     = keys(google_monitoring_alert_policy.defuse) == ["alerts", "errors", "failures", "kill_switch"]
+    error_message = "Four log-based alert policies are expected: kill_switch, alerts, errors and failures."
   }
 
   # Cloud Monitoring limits each log-based policy (20 notifications a day): a
-  # repeating error must not use up the alerts' share, and scheduler failures
-  # (the function never ran) count as errors.
+  # repeating error must not use up the alerts' share.
   assert {
     condition = (
       google_monitoring_alert_policy.defuse["alerts"].alert_strategy[0].notification_rate_limit[0].period == "300s"
       && google_monitoring_alert_policy.defuse["errors"].alert_strategy[0].notification_rate_limit[0].period == "3600s"
-      && strcontains(google_monitoring_alert_policy.defuse["errors"].conditions[0].condition_matched_log[0].filter, "cloud_scheduler_job")
+      && google_monitoring_alert_policy.defuse["failures"].alert_strategy[0].notification_rate_limit[0].period == "3600s"
     )
-    error_message = "Errors must have their own hourly policy, including scheduler failures."
+    error_message = "Errors and failures must have their own hourly policies."
+  }
+
+  # A line without jsonPayload.message would put "(null)" in the subject:
+  # those (crashes, timeouts, scheduler failures) go to the failures policy,
+  # whose subject and labels do not need a message.
+  assert {
+    condition = (
+      strcontains(google_monitoring_alert_policy.defuse["errors"].conditions[0].condition_matched_log[0].filter, "AND jsonPayload.message:*")
+      && strcontains(google_monitoring_alert_policy.defuse["failures"].conditions[0].condition_matched_log[0].filter, "NOT jsonPayload.message:*")
+      && strcontains(google_monitoring_alert_policy.defuse["failures"].conditions[0].condition_matched_log[0].filter, "cloud_scheduler_job")
+      && !strcontains(google_monitoring_alert_policy.defuse["failures"].documentation[0].subject, "extracted_label")
+      && !contains(keys(google_monitoring_alert_policy.defuse["failures"].conditions[0].condition_matched_log[0].label_extractors), "message")
+    )
+    error_message = "Errors with a message go to the errors policy; the others, scheduler failures included, to the failures policy, whose subject uses no label."
   }
 
   assert {

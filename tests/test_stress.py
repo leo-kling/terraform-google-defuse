@@ -4,6 +4,7 @@ fake sessions (no network)."""
 import json
 import threading
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -75,15 +76,23 @@ def test_valid_project_id(value: str, valid: bool) -> None:
     assert gcp.valid_project_id(value) is valid
 
 
-def test_parse_tfvars_reads_string_assignments_only() -> None:
-    text = (
+def test_read_tfvars_keeps_string_settings_only(tmp_path: Path) -> None:
+    path = tmp_path / "terraform.tfvars"
+    path.write_text(
         '# project_id = "commented"\n'
         'project_id     = "my-sandbox-123"\n'
         "monthly_budget = 50\n"
         '  region = "europe-west1"\n'
-        '# region = "us-east1"\n'
+        'alert_emails = ["a@example.com"]\n'
     )
-    assert gcp.parse_tfvars(text) == {"project_id": "my-sandbox-123", "region": "europe-west1"}
+    assert stress.read_tfvars(path) == {"project_id": "my-sandbox-123", "region": "europe-west1"}
+
+
+def test_read_tfvars_tolerates_a_missing_or_unreadable_file(tmp_path: Path) -> None:
+    path = tmp_path / "terraform.tfvars"
+    assert stress.read_tfvars(path) == {}
+    path.write_text("monthly_budget = var.x * 2\n")
+    assert stress.read_tfvars(path) == {}
 
 
 def test_build_plan_filters_scales_and_estimates() -> None:

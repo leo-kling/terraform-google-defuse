@@ -34,9 +34,7 @@ import json
 import math
 import re
 import shutil
-import subprocess
 import sys
-import textwrap
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -48,23 +46,26 @@ from rich.panel import Panel
 from rich.table import Table
 
 import gcp
-from gcp import ApiError, Session, call, console
+from gcp import REPOSITORY, ApiError, Runner, Session, call, console, run_command, tofu_commands
+from tfvars import (
+    ACTIONS,
+    DEFAULTS,
+    REQUIRED,
+    VARIABLES,
+    TfvarsError,
+    fmt_number,
+    parse_tfvars,
+    render_tfvars,
+)
 
-ROOT = Path(__file__).resolve().parents[1]
 SERVICE_USAGE = "https://serviceusage.googleapis.com/v1"
 CLOUD_BILLING = "https://cloudbilling.googleapis.com/v1"
 MONITORING = "https://monitoring.googleapis.com/v3"
 # OpenTofu enables every other API itself, but needs these two to plan at all:
 # reading the project (google_project_service) and its billing account.
 BOOTSTRAP_APIS = ("cloudresourcemanager.googleapis.com", "cloudbilling.googleapis.com")
-REPOSITORY = "https://github.com/leo-kling/terraform-google-defuse"
 README = f"{REPOSITORY}#after-the-kill-switch-fired"
 
-ACTIONS = {
-    "DISABLE_BILLING": "unlinks the billing account: paid resources stop, data is usually kept",
-    "SHUTDOWN": "unlinks billing, then DELETES the project (it can be restored for 30 days)",
-    "NONE": "alert only: e-mails, never cuts anything",
-}
 GUARD_ACTIONS = {
     "ALERT": "e-mail only",
     "KILL": "run the kill switch action",
@@ -94,247 +95,30 @@ CHANNEL = re.compile(r"^projects/[^/]+/notificationChannels/[^/]+$")  # the modu
 MAX_EMAILS = 5
 MAX_HOURS = 744  # usage metrics are kept 6 weeks
 OFF = "off"  # flag value turning an optional guard off
-
-# deploy/variables.tf, in the order they are written. Values equal to these defaults
-# are left out of the file, so it only says what differs.
-VARIABLES = (
-    "project_id",
-    "monthly_budget",
-    "action",
-    "alert_emails",
-    "notification_channels",
-    "region",
-    "billing_account",
-    "anti_burst_enabled",
-    "anti_burst_rolling_limit",
-    "anti_burst_rolling_hours",
-    "api_calls_limit",
-    "api_calls_window_hours",
-    "api_calls_action",
-    "unpriced_action",
-    "ai_review_enabled",
-)
-REQUIRED = ("project_id", "monthly_budget", "alert_emails")
-DEFAULTS: dict[str, Any] = {
-    "action": "DISABLE_BILLING",
-    "region": "us-central1",
-    "billing_account": None,
-    "anti_burst_enabled": True,
-    "anti_burst_rolling_limit": None,
-    "anti_burst_rolling_hours": 24,
-    "api_calls_limit": None,
-    "api_calls_window_hours": 1,
-    "api_calls_action": "ALERT",
-    "unpriced_action": "ALERT",
-    "ai_review_enabled": False,
-}
 # Not asked: kept as they are in the previous file.
 NOT_ASKED = ("billing_account", "anti_burst_enabled")
-HEADER = """\
-# Defuse settings, written by `mise run install`. Re-run it to change them, or edit
-# this file and run `mise run deploy`. Variables left out keep their default
-# (deploy/variables.tf)."""
 
 
 class InstallError(Exception):
     """Stops the installer with a message (rich markup) for the user."""
 
 
-# --- tfvars: parse and render ---------------------------------------------------------
-
-TOKEN = re.compile(
-    r"""
-    (?P<space>\s+|\#[^\n]*|//[^\n]*|/\*.*?\*/)
-    |(?P<string>"(?:[^"\\\n]|\\.)*")
-    |(?P<number>-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)
-    |(?P<word>[A-Za-z_][\w-]*)
-    |(?P<punct>[=\[\],{}:])
-    |(?P<other>.)
-    """,
-    re.VERBOSE | re.DOTALL,
-)
-
-
-class TfvarsError(ValueError):
-    pass
-
-
-def parse_tfvars(text: str) -> dict[str, Any]:
-    """`key = value` assignments: strings, numbers, true/false/null, lists and maps of them.
-
-    Anything else (expressions, heredocs) raises TfvarsError.
-    """
-    tokens = [
-        (m.lastgroup or "", m.group()) for m in TOKEN.finditer(text) if m.lastgroup != "space"
-    ]
-    for kind, value in tokens:
-        if kind == "other":
-            raise TfvarsError(f"unsupported syntax near {value!r}")
-    values: dict[str, Any] = {}
-    i = 0
-
-    def value_at(i: int) -> tuple[Any, int]:
-        if i >= len(tokens):
-            raise TfvarsError("missing value at the end of the file")
-        kind, text = tokens[i]
-        if kind == "string":
-            try:
-                return json.loads(text).replace("$${", "${").replace("%%{", "%{"), i + 1
-            except ValueError as exc:
-                raise TfvarsError(f"bad string {text}") from exc
-        if kind == "number":
-            number = float(text)
-            return (int(number) if number.is_integer() and "." not in text else number), i + 1
-        if kind == "word" and text in {"true", "false", "null"}:
-            return {"true": True, "false": False, "null": None}[text], i + 1
-        if text == "[":
-            return items_at(i + 1)
-        if text == "{":
-            return entries_at(i + 1)
-        raise TfvarsError(f"unsupported value {text!r}")
-
-    def items_at(i: int) -> tuple[list[Any], int]:
-        """The list whose first item is at i (just after `[`)."""
-        items: list[Any] = []
-        while i < len(tokens) and tokens[i][1] != "]":
-            item, i = value_at(i)
-            items.append(item)
-            if i < len(tokens) and tokens[i][1] == ",":
-                i += 1
-            elif i < len(tokens) and tokens[i][1] != "]":
-                raise TfvarsError(f"expected , or ] near {tokens[i][1]!r}")
-        if i >= len(tokens):
-            raise TfvarsError("unclosed [")
-        return items, i + 1
-
-    def entries_at(i: int) -> tuple[dict[str, Any], int]:
-        """The map whose first key is at i (just after `{`)."""
-        entries: dict[str, Any] = {}
-        while i < len(tokens) and tokens[i][1] != "}":
-            (kind, key), sep = tokens[i], tokens[i + 1] if i + 1 < len(tokens) else ("", "")
-            if kind not in {"word", "string"} or sep[1] not in {"=", ":"}:
-                raise TfvarsError(f"expected `key = value` in a map near {key!r}")
-            entries[json.loads(key) if kind == "string" else key], i = value_at(i + 2)
-            if i < len(tokens) and tokens[i][1] == ",":
-                i += 1
-        if i >= len(tokens):
-            raise TfvarsError("unclosed {")
-        return entries, i + 1
-
-    while i < len(tokens):
-        (kind, key), equals = tokens[i], tokens[i + 1] if i + 1 < len(tokens) else ("", "")
-        if kind != "word" or equals[1] != "=":
-            raise TfvarsError(f"expected `name = value` near {key!r}")
-        values[key], i = value_at(i + 2)
-    return values
-
-
-def hcl(value: Any) -> str:
-    """One value in HCL syntax."""
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if value is None:
-        return "null"
-    if isinstance(value, int | float):
-        return fmt_number(value)
-    if isinstance(value, list | tuple):
-        return "[" + ", ".join(hcl(v) for v in value) + "]"
-    if isinstance(value, dict):
-        return "{ " + ", ".join(f"{hcl_key(k)} = {hcl(v)}" for k, v in value.items()) + " }"
-    return json.dumps(str(value), ensure_ascii=False).replace("${", "$${").replace("%{", "%%{")
-
-
-def hcl_key(key: str) -> str:
-    """A map key: bare when it is an identifier, else quoted."""
-    return key if re.fullmatch(r"[A-Za-z_][\w-]*", key) else hcl(key)
-
-
-def assignment(key: str, value: Any) -> str:
-    """`key = value`; a map gets one line per entry, aligned like `tofu fmt` does."""
-    if not isinstance(value, dict) or not value:
-        return f"{key} = {hcl(value)}"
-    width = max(len(hcl_key(k)) for k in value)
-    entries = [f"  {hcl_key(k).ljust(width)} = {hcl(v)}" for k, v in value.items()]
-    return "\n".join([f"{key} = {{", *entries, "}"])
-
-
-def fmt_number(value: float) -> str:
-    """50, 12.5, 100000: no trailing .0, no exponent."""
-    if float(value).is_integer():
-        return str(int(value))
-    return repr(float(value))
-
-
-def comments(values: dict[str, Any], currency: str) -> list[tuple[tuple[str, ...], str]]:
-    """(variables, comment above them), in file order."""
-    action = values.get("action", DEFAULTS["action"])
-    return [
-        (("project_id",), "Project to protect."),
-        (
-            ("monthly_budget",),
-            "Monthly budget, in the billing account currency"
-            + (f" ({currency})" if currency else "")
-            + ". Reaching it triggers the action.",
-        ),
-        (("action",), f"{action}: {ACTIONS.get(action, '?')}."),
-        (
-            ("alert_emails",),
-            "Who gets Defuse alerts (1 to 5). Billing admins also get the budget e-mails.",
-        ),
-        (
-            ("notification_channels",),
-            "Extra alert channels (Slack, Google Chat, PagerDuty...), created once in the"
-            " Cloud Monitoring console, by full name. all: every Defuse alert; kill_switch,"
-            " alerts, silence: one kind only. alert_emails still get everything.",
-        ),
-        (("region",), "Where the functions and the Firestore database run."),
-        (("billing_account",), "Billing account paying for the project."),
-        (("anti_burst_enabled",), "Usage-based estimate every 5 minutes (false: budgets only)."),
-        (
-            ("anti_burst_rolling_limit", "anti_burst_rolling_hours"),
-            "Rolling window: also act when the estimated spend over the last"
-            " anti_burst_rolling_hours reaches this amount.",
-        ),
-        (
-            ("api_calls_limit", "api_calls_window_hours", "api_calls_action"),
-            "API call guard: Google API requests made in the project over the last"
-            " api_calls_window_hours, every service included (even the ones Defuse cannot"
-            " price, like the Gemini API or Maps). ALERT e-mails, KILL runs the action.",
-        ),
-        (
-            ("unpriced_action",),
-            "Usage Defuse cannot price (no catalog SKU matches it, so it is not in the"
-            " estimate): ALERT e-mails once a month, KILL runs the action.",
-        ),
-        (
-            ("ai_review_enabled",),
-            "Daily review by Gemini: e-mails a warning if the last 8 days look wrong."
-            " Advice only, it never cuts billing.",
-        ),
-    ]
-
-
-def render_tfvars(values: dict[str, Any], currency: str = "") -> str:
-    """deploy/terraform.tfvars: a comment above each group, unknown variables last."""
-    lines = HEADER.splitlines()
-    for keys, comment in comments(values, currency):
-        present = [k for k in keys if k in values]
-        if present:
-            lines += ["", *textwrap.wrap(comment, 86, initial_indent="# ", subsequent_indent="# ")]
-            lines += [assignment(k, values[k]) for k in present]
-    if extra := [k for k in values if k not in VARIABLES]:
-        lines += ["", "# Kept from the previous file."]
-        lines += [assignment(k, values[k]) for k in extra]
-    return "\n".join(lines) + "\n"
-
-
 # --- Answers: validation -------------------------------------------------------------
 
 
 def parse_amount(text: str) -> float:
-    """A positive amount; `12,5` is read as 12.5."""
-    raw = str(text).strip().replace(" ", "").replace("_", "")
-    if raw.count(",") == 1 and "." not in raw:
+    """A positive amount. `1 000` and `1_000` are 1000; `12,5` and `12,50` are 12.5.
+
+    A comma followed by exactly 3 digits (`1,000`) is refused: a thousands separator
+    or a decimal comma? Read wrong, a budget of 1000 would become 1, and the kill
+    switch would fire at 1.
+    """
+    raw = re.sub(r"[\s_]", "", str(text))
+    if re.search(r",\d{3}(?!\d)", raw):
+        raise ValueError(
+            f"Ambiguous amount: {text!r}. Type 1000 for a thousand, or 1.5 for a decimal."
+        )
+    if re.fullmatch(r"-?\d+,\d{1,2}", raw):
         raw = raw.replace(",", ".")
     try:
         value = float(raw)
@@ -561,15 +345,6 @@ def missing_flags(args: argparse.Namespace, prefill: dict[str, Any]) -> list[str
     return missing
 
 
-def tofu_commands(yes: bool) -> list[list[str]]:
-    apply = ["tofu", "-chdir=deploy", "apply"]
-    return [
-        # No -upgrade: provider versions stay those of the committed lock file.
-        ["tofu", "-chdir=deploy", "init", "-input=false"],
-        apply + (["-auto-approve", "-input=false"] if yes else []),
-    ]
-
-
 def next_steps(project: str) -> list[str]:
     return [
         "Check your inbox: Google may ask you to confirm the alert e-mail address.",
@@ -766,30 +541,6 @@ class QuestionaryPrompter:
                 validate=validate,
             ).unsafe_ask()
         ).strip()
-
-
-class Runner(Protocol):
-    def __call__(self, command: list[str], *, capture: bool = False) -> tuple[int, str]: ...
-
-
-def run_command(command: list[str], *, capture: bool = False) -> tuple[int, str]:
-    """(exit code, stdout if captured). Uncaptured commands use the terminal (tofu, login)."""
-    try:
-        if capture:
-            result = subprocess.run(
-                command, cwd=ROOT, capture_output=True, text=True, timeout=60, check=False
-            )
-            return result.returncode, result.stdout
-        with subprocess.Popen(command, cwd=ROOT) as process:
-            while True:
-                try:
-                    return process.wait(), ""
-                except KeyboardInterrupt:  # the child got it too: let it stop cleanly
-                    console.print("[yellow]Waiting for it to stop cleanly...[/]")
-    except FileNotFoundError:
-        return 127, ""
-    except subprocess.TimeoutExpired:
-        return 124, ""
 
 
 @dataclass

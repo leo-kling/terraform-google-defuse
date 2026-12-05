@@ -16,8 +16,7 @@ import re
 import sys
 from collections.abc import Callable
 
-from gcp import console
-from install import REPOSITORY, Runner, run_command, tofu_commands
+from gcp import REPOSITORY, Runner, console, run_command, tofu_commands
 
 TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 Version = tuple[int, int, int]

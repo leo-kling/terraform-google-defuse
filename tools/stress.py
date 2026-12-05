@@ -35,10 +35,12 @@ from collections.abc import Callable, Iterable
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from functools import partial
+from pathlib import Path
 from typing import Any, Protocol
 
 from rich.console import Group, RenderableType
 from rich.live import Live
+from rich.markup import escape
 from rich.panel import Panel
 from rich.progress_bar import ProgressBar
 from rich.spinner import Spinner
@@ -55,9 +57,9 @@ from gcp import (
     choose_project,
     console,
     make_session,
-    parse_tfvars,
     valid_project_id,
 )
+from tfvars import TfvarsError, parse_tfvars
 
 # Rough USD list prices, deliberately on the HIGH side: they size the plan and the
 # live board, nothing else. The real bill is in the billing account's currency, with
@@ -545,6 +547,21 @@ def summary(jobs: list[Job]) -> Table:
 # --- Main ---------------------------------------------------------------------
 
 
+def read_tfvars(path: Path) -> dict[str, str]:
+    """The string settings of deploy/terraform.tfvars (project_id, region...), for defaults.
+
+    A missing or unreadable file only means no defaults: stress does not need it.
+    """
+    if not path.is_file():
+        return {}
+    try:
+        values = parse_tfvars(path.read_text(errors="replace"))
+    except TfvarsError as exc:
+        console.print(f"[dim]Ignoring deploy/{path.name} ({escape(str(exc))}).[/]")
+        return {}
+    return {key: value for key, value in values.items() if isinstance(value, str)}
+
+
 def parse_args(argv: list[str] | None, tfvars: dict[str, str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Generate a small amount of REAL paid usage on the services Defuse watches."
@@ -575,7 +592,7 @@ def parse_args(argv: list[str] | None, tfvars: dict[str, str]) -> argparse.Names
 
 
 def main(argv: list[str] | None = None) -> int:
-    tfvars = parse_tfvars(TFVARS.read_text()) if TFVARS.is_file() else {}
+    tfvars = read_tfvars(TFVARS)
     args = parse_args(argv, tfvars)
     counts = {
         "firestore": args.firestore_docs,

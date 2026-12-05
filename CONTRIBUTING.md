@@ -40,11 +40,12 @@ Your gcloud default project points elsewhere? Copy `.env.example` to `.env` (git
 
 ```
 src/main.py      entry points of the two Cloud Run functions
-src/defuse/      kill switch, anti-burst, pricing, Firestore state
+src/defuse/      kill switch, anti-burst, self-checks (health.py), pricing, Firestore state
 *.tf             the OpenTofu/Terraform module (everything that gets deployed)
 deploy/          minimal config calling the module
-tools/           install, check and stress scripts, gcp.py shared helpers (not deployed)
-tests/
+tools/           install, update, check and stress scripts; gcp.py shared helpers, tfvars.py the
+                 terraform.tfvars format (not deployed)
+tests/           pytest; tests/tofu: module tests (mocked providers)
 ```
 
 ## Watching a new service

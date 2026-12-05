@@ -1,6 +1,7 @@
 """tools/install.py: pure helpers, then whole runs with fake Google, prompts and commands."""
 
 import json
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -9,10 +10,10 @@ import pytest
 
 import gcp
 import install
+import tfvars
 from gcp import ApiError
 from tests.conftest import FakeResponse
 
-EXAMPLE = Path(__file__).resolve().parents[1] / "deploy" / "terraform.tfvars.example"
 PROJECT = "my-sandbox-123"
 ACCOUNT = "me@example.com"
 SU = f"https://serviceusage.googleapis.com/v1/projects/{PROJECT}"
@@ -193,77 +194,7 @@ def all_flags(*extra: str) -> list[str]:
     ]
 
 
-# --- tfvars ------------------------------------------------------------------------------
-
-
-def test_parse_tfvars_reads_the_example_file() -> None:
-    values = install.parse_tfvars(EXAMPLE.read_text())
-    assert values == {
-        "project_id": "my-project-id",
-        "monthly_budget": 50,
-        "action": "DISABLE_BILLING",
-        "alert_emails": ["me@example.com"],
-    }
-
-
-def test_parse_tfvars_handles_lists_comments_and_literals() -> None:
-    text = """
-    // comment
-    alert_emails = [
-      "a@example.com", # first
-      "b@example.com",
-    ]
-    /* block
-       comment */
-    monthly_budget = 12.5
-    anti_burst_enabled = false
-    billing_account = null
-    labels_note = "quote \\" and $${not_interpolated}"
-    """
-    assert install.parse_tfvars(text) == {
-        "alert_emails": ["a@example.com", "b@example.com"],
-        "monthly_budget": 12.5,
-        "anti_burst_enabled": False,
-        "billing_account": None,
-        "labels_note": 'quote " and ${not_interpolated}',
-    }
-
-
-def test_parse_tfvars_reads_maps_and_writes_them_back() -> None:
-    text = """
-    notification_channels = {
-      all         = ["projects/p/notificationChannels/1"]
-      "kill_switch": ["projects/p/notificationChannels/2", "projects/p/notificationChannels/3"],
-    }
-    """
-    channels = {
-        "all": ["projects/p/notificationChannels/1"],
-        "kill_switch": ["projects/p/notificationChannels/2", "projects/p/notificationChannels/3"],
-    }
-    values = install.parse_tfvars(text)
-    assert values == {"notification_channels": channels}
-    settings = full_settings(notification_channels=channels)
-    rendered = install.render_tfvars(install.tfvars_values(settings), "EUR")
-    assert install.parse_tfvars(rendered)["notification_channels"] == channels
-    assert install.hcl({"a b": 1}) == '{ "a b" = 1 }'
-    assert install.assignment("m", {"a b": 1, "c": 2}) == 'm = {\n  "a b" = 1\n  c     = 2\n}'
-    assert install.assignment("m", {}) == "m = {  }"
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        'labels = { team = "x"',
-        "labels = { 5 = 1 }",
-        "monthly_budget = var.x * 2",
-        "monthly_budget =",
-        'alert_emails = ["a"',
-        "= 5",
-    ],
-)
-def test_parse_tfvars_refuses_what_it_cannot_read(text: str) -> None:
-    with pytest.raises(install.TfvarsError):
-        install.parse_tfvars(text)
+# --- tfvars values (the file format itself: test_tfvars.py) -----------------------------
 
 
 def full_settings(**overrides: Any) -> install.Settings:
@@ -290,18 +221,24 @@ def full_settings(**overrides: Any) -> install.Settings:
 
 def test_render_then_parse_round_trips() -> None:
     values = install.tfvars_values(full_settings())
-    text = install.render_tfvars(values, "EUR")
-    assert install.parse_tfvars(text) == values
-    assert list(values) == [*install.VARIABLES, "x"]
-    assert "in the billing account currency (EUR)" in text
+    text = tfvars.render_tfvars(values, "EUR")
+    assert tfvars.parse_tfvars(text) == values
+    assert list(values) == [*tfvars.VARIABLES, "x"]
     assert "# SHUTDOWN: unlinks billing, then DELETES the project" in text
-    assert 'alert_emails = ["a@example.com", "b@example.com"]' in text
     assert "# Kept from the previous file.\nx = 1\n" in text
     assert (
         f'notification_channels = {{\n  all     = ["{SLACK}"]\n  silence = ["{CHAT}"]\n}}\n' in text
     )
-    assert "# Extra alert channels (Slack" in text
-    assert all(len(line) <= 88 for line in text.splitlines())
+
+
+def test_notification_channel_maps_are_written_back() -> None:
+    channels = {
+        "all": ["projects/p/notificationChannels/1"],
+        "kill_switch": ["projects/p/notificationChannels/2", "projects/p/notificationChannels/3"],
+    }
+    settings = full_settings(notification_channels=channels)
+    rendered = tfvars.render_tfvars(install.tfvars_values(settings), "EUR")
+    assert tfvars.parse_tfvars(rendered)["notification_channels"] == channels
 
 
 def test_defaults_are_left_out() -> None:
@@ -312,9 +249,9 @@ def test_defaults_are_left_out() -> None:
         "monthly_budget": 50,
         "alert_emails": ["a@example.com"],
     }
-    text = install.render_tfvars(values)
+    text = tfvars.render_tfvars(values)
     assert "action =" not in text
-    assert install.parse_tfvars(text) == values
+    assert tfvars.parse_tfvars(text) == values
 
 
 def test_window_settings_need_their_limit() -> None:
@@ -322,12 +259,31 @@ def test_window_settings_need_their_limit() -> None:
     assert not any(k.startswith(("anti_burst", "api_calls")) for k in values)
 
 
-def test_hcl_values() -> None:
-    assert install.hcl(50.0) == "50"
-    assert install.hcl(0.05) == "0.05"
-    assert install.hcl(True) == "true"
-    assert install.hcl(None) == "null"
-    assert install.hcl('a"${b}') == '"a\\"$${b}"'
+def module_variables() -> dict[str, str]:
+    """variables.tf of the module: variable name -> its block."""
+    text = (gcp.ROOT / "variables.tf").read_text()
+    names = re.findall(r'^variable "(\w+)" \{', text, re.MULTILINE)
+    blocks = re.split(r'^variable "\w+" \{', text, flags=re.MULTILINE)[1:]
+    return dict(zip(names, blocks, strict=True))
+
+
+def test_defaults_match_the_module() -> None:
+    """The installer leaves out what equals a default: a drift would change settings."""
+    variables = module_variables()
+    for name, default in tfvars.DEFAULTS.items():
+        found = re.search(r"^\s*default\s*=\s*(.+)$", variables[name], re.MULTILINE)
+        assert found, f"{name} has no default in variables.tf"
+        assert tfvars.parse_tfvars(f"x = {found[1]}")["x"] == default, name
+    for name in tfvars.REQUIRED:
+        assert "default" not in variables[name], name
+    assert set(tfvars.VARIABLES) <= set(variables)
+
+
+def test_max_hours_matches_the_module() -> None:
+    variables = module_variables()
+    for name in ("anti_burst_rolling_hours", "api_calls_window_hours"):
+        bounds = re.findall(rf"var\.{name}\s*(>=|<=)\s*(\d+)", variables[name])
+        assert sorted(bounds) == [("<=", str(install.MAX_HOURS)), (">=", "1")], name
 
 
 def test_kept_from_drops_another_projects_billing_account() -> None:
@@ -350,16 +306,35 @@ def test_kept_from_drops_another_projects_billing_account() -> None:
 
 
 @pytest.mark.parametrize(
-    ("text", "expected"), [("50", 50.0), (" 12,5 ", 12.5), ("1_000", 1000.0), ("0.01", 0.01)]
+    ("text", "expected"),
+    [
+        ("50", 50.0),
+        (" 12,5 ", 12.5),
+        ("12,50", 12.5),
+        ("1_000", 1000.0),
+        ("1 000", 1000.0),
+        ("1 000,5", 1000.5),
+        ("0.01", 0.01),
+        ("1000", 1000.0),
+    ],
 )
 def test_parse_amount(text: str, expected: float) -> None:
     assert install.parse_amount(text) == expected
 
 
-@pytest.mark.parametrize("text", ["0", "-3", "abc", "nan", "inf", "1,000.5,2"])
+@pytest.mark.parametrize("text", ["0", "-3", "abc", "nan", "inf", "1,2,3", "1,2345", "1.000,5"])
 def test_parse_amount_rejects(text: str) -> None:
     with pytest.raises(ValueError, match=r"number|greater"):
         install.parse_amount(text)
+
+
+@pytest.mark.parametrize("text", ["1,000", "12,500", " 1,000 ", "1,000.50", "1,000,000"])
+def test_parse_amount_refuses_a_comma_before_3_digits(text: str) -> None:
+    """Thousands separator or decimal comma? Read as 1, a 1,000 budget would fire at 1."""
+    with pytest.raises(ValueError, match=r"Ambiguous amount.*1000.*1\.5"):
+        install.parse_amount(text)
+    with pytest.raises(SystemExit):
+        install.parse_args(["--budget", text])
 
 
 def test_parse_emails() -> None:
@@ -451,11 +426,11 @@ def test_missing_flags() -> None:
 
 
 def test_tofu_commands() -> None:
-    assert install.tofu_commands(yes=False) == [
+    assert gcp.tofu_commands(yes=False) == [
         ["tofu", "-chdir=deploy", "init", "-input=false"],
         ["tofu", "-chdir=deploy", "apply"],
     ]
-    assert install.tofu_commands(yes=True)[1][-2:] == ["-auto-approve", "-input=false"]
+    assert gcp.tofu_commands(yes=True)[1][-2:] == ["-auto-approve", "-input=false"]
 
 
 def live_state(project: str) -> str:
@@ -592,7 +567,7 @@ def test_scripted_run_enables_apis_writes_tfvars_and_deploys(tmp_path: Path) -> 
     )
     assert BILLING_INFO in google.urls()
     assert BILLING_ACCOUNT in google.urls()
-    assert install.parse_tfvars(env.tfvars.read_text()) == {
+    assert tfvars.parse_tfvars(env.tfvars.read_text()) == {
         "project_id": PROJECT,
         "monthly_budget": 50,
         "alert_emails": ["a@example.com", "b@example.com"],
@@ -605,7 +580,7 @@ def test_scripted_run_enables_apis_writes_tfvars_and_deploys(tmp_path: Path) -> 
         "ai_review_enabled": True,
     }
     assert "(EUR)" in env.tfvars.read_text()
-    assert runner.ran("tofu") == install.tofu_commands(yes=True)
+    assert runner.ran("tofu") == gcp.tofu_commands(yes=True)
     assert not runner.ran("gcloud auth")
 
 
@@ -632,7 +607,7 @@ def test_rerun_without_flags_reuses_the_existing_tfvars(tmp_path: Path) -> None:
     env.tfvars.write_text(previous)
     assert install.main(["--yes", "--no-apply", "--budget", "8"], env) == 0
     assert env.backup.read_text() == previous
-    assert install.parse_tfvars(env.tfvars.read_text()) == {
+    assert tfvars.parse_tfvars(env.tfvars.read_text()) == {
         "project_id": PROJECT,
         "monthly_budget": 8,
         "action": "NONE",
@@ -653,7 +628,7 @@ def test_rerun_without_flags_reuses_the_existing_tfvars(tmp_path: Path) -> None:
 def test_emails_default_to_the_logged_in_account(tmp_path: Path) -> None:
     env = make_env(tmp_path)
     assert install.main(["--project", PROJECT, "--budget", "3", "-y", "--no-apply"], env) == 0
-    assert install.parse_tfvars(env.tfvars.read_text())["alert_emails"] == [ACCOUNT]
+    assert tfvars.parse_tfvars(env.tfvars.read_text())["alert_emails"] == [ACCOUNT]
 
 
 def test_missing_tools(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -727,7 +702,7 @@ def test_interactive_run(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> 
     assert runner.ran("gcloud auth login --update-adc")
     assert not runner.ran("tofu")
     assert google.sessions == [None, PROJECT]  # listing projects, then the project itself
-    assert install.parse_tfvars(env.tfvars.read_text()) == {
+    assert tfvars.parse_tfvars(env.tfvars.read_text()) == {
         "project_id": PROJECT,
         "monthly_budget": 20,
         "alert_emails": [ACCOUNT],
@@ -779,7 +754,7 @@ def test_interactive_flags_skip_their_questions(tmp_path: Path) -> None:
     prompter.answers.insert(0, ("confirm", True))  # enable APIs
     assert install.main(argv, env) == 0
     assert prompter.answers == []
-    assert runner.ran("tofu") == install.tofu_commands(yes=False)
+    assert runner.ran("tofu") == gcp.tofu_commands(yes=False)
     assert 'action = "SHUTDOWN"' in env.tfvars.read_text()
     assert 'unpriced_action = "KILL"' in env.tfvars.read_text()
     assert "notification_channels" not in env.tfvars.read_text()
@@ -909,7 +884,7 @@ def test_channel_listing_failure_falls_back_to_typing(
     assert prompter.answers == []
     assert CHANNELS in google.urls("GET")
     assert not any("monitoring" in url for url in google.urls("POST"))  # nothing enabled for it
-    assert install.parse_tfvars(env.tfvars.read_text())["notification_channels"] == {"all": [OTHER]}
+    assert tfvars.parse_tfvars(env.tfvars.read_text())["notification_channels"] == {"all": [OTHER]}
     out = capsys.readouterr().out
     assert "Could not list the notification channels" in out
     assert "Notification channel  " + OTHER in out
@@ -948,7 +923,7 @@ def test_channel_flag_without_a_terminal(
         f'  kill_switch = ["{OTHER}"]\n}}\n'
     )
     assert install.main(["--yes", "--no-apply", *flags], env) == 0
-    assert install.parse_tfvars(env.tfvars.read_text())["notification_channels"] == expected
+    assert tfvars.parse_tfvars(env.tfvars.read_text())["notification_channels"] == expected
     assert CHANNELS not in google.urls()  # no question, no listing
 
 

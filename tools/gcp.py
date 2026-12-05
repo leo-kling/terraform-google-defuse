@@ -1,7 +1,9 @@
-"""Google Cloud helpers shared by the tools (install, stress): no Google library but google-auth.
+"""Helpers shared by all the tools (install, stress, update): no Google library but google-auth.
 
-Login (Application Default Credentials), REST calls through an AuthorizedSession,
-project listing and the autocomplete project picker, deploy/terraform.tfvars reading.
+Repository paths and URL, local commands (git, gcloud, OpenTofu) through an injectable
+Runner, login (Application Default Credentials), REST calls through an
+AuthorizedSession, project listing and the autocomplete project picker.
+The deploy/terraform.tfvars format lives in tfvars.py.
 """
 
 import json
@@ -15,7 +17,9 @@ from typing import Any, Protocol
 
 from rich.console import Console
 
-TFVARS = Path(__file__).resolve().parents[1] / "deploy" / "terraform.tfvars"
+ROOT = Path(__file__).resolve().parents[1]
+TFVARS = ROOT / "deploy" / "terraform.tfvars"
+REPOSITORY = "https://github.com/leo-kling/terraform-google-defuse"
 SCOPES = ["https://www.googleapis.com/auth/cloud-platform"]
 PROJECT_ID = re.compile(r"^[a-z][a-z0-9-]{4,28}[a-z0-9]$")
 
@@ -30,9 +34,41 @@ def valid_project_id(value: str) -> bool:
     return bool(PROJECT_ID.match(value))
 
 
-def parse_tfvars(text: str) -> dict[str, str]:
-    """Top-level `key = "string"` assignments of a tfvars file (comments ignored)."""
-    return dict(re.findall(r'^[ \t]*(\w+)[ \t]*=[ \t]*"([^"]*)"', text, re.MULTILINE))
+# --- Local commands -----------------------------------------------------------
+
+
+class Runner(Protocol):
+    def __call__(self, command: list[str], *, capture: bool = False) -> tuple[int, str]: ...
+
+
+def run_command(command: list[str], *, capture: bool = False) -> tuple[int, str]:
+    """(exit code, stdout if captured). Uncaptured commands use the terminal (tofu, login)."""
+    try:
+        if capture:
+            result = subprocess.run(
+                command, cwd=ROOT, capture_output=True, text=True, timeout=60, check=False
+            )
+            return result.returncode, result.stdout
+        with subprocess.Popen(command, cwd=ROOT) as process:
+            while True:
+                try:
+                    return process.wait(), ""
+                except KeyboardInterrupt:  # the child got it too: let it stop cleanly
+                    console.print("[yellow]Waiting for it to stop cleanly...[/]")
+    except FileNotFoundError:
+        return 127, ""
+    except subprocess.TimeoutExpired:
+        return 124, ""
+
+
+def tofu_commands(yes: bool) -> list[list[str]]:
+    """`tofu init` then `tofu apply` in deploy/ (--yes: no OpenTofu confirmation)."""
+    apply = ["tofu", "-chdir=deploy", "apply"]
+    return [
+        # No -upgrade: provider versions stay those of the committed lock file.
+        ["tofu", "-chdir=deploy", "init", "-input=false"],
+        apply + (["-auto-approve", "-input=false"] if yes else []),
+    ]
 
 
 # --- HTTP ---------------------------------------------------------------------

@@ -36,6 +36,9 @@ A rewrite from scratch, and a new name. Tested end to end on five new projects: 
 - `AGENTS.md`: instructions for AI coding agents, to help a user run Defuse safely or to change the code.
 
 ### Fixed
+- `mise run install` refuses an ambiguous amount such as `1,000` instead of reading it as 1 (a kill switch at 1 instead of 1000). `12,5` still means 12.5.
+- A deploy now resumes the anti-burst check paused during the recovery steps, as the README says; it used to stay paused.
+
 Bugs from NoBBomb 0.1 that the rewrite removes:
 - The kill switch ran twice per notification, and swallowed errors so Pub/Sub never retried a failed kill.
 - Month boundaries used UTC instead of the billing month (Pacific time).
